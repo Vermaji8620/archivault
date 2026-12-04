@@ -1,6 +1,8 @@
 # ArchiVault client
 
-Next.js App Router project, kept separate from the Node.js backend for independent Vercel deployment. Route folders use file-based `page.tsx` files. The current pages are setup placeholders; the supplied React demo screens will be converted and connected in the frontend phase.
+Next.js App Router project, kept separate from the Node.js backend for independent Vercel deployment. The supplied overview, search, documents, sources, analytics, team, settings, and sign-in screens have been moved into file-based routes and share the original responsive layouts, theme, charts, and sample interactions.
+
+This is still a frontend demo: screens use the supplied sample data. Sign-in is simulated, routes are not protected, and no live source connectors or backend data fetching are wired yet. Authentication and route protection remain deferred.
 
 ## Local setup
 

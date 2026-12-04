@@ -1,3 +1,9 @@
+'use client'
+
+import { useRouter } from 'next/navigation'
+import Overview from '@/components/screens/Overview'
+
 export default function OverviewPage() {
-  return <section><h1>ArchiVault</h1><p>The Next.js client scaffold is ready. Reference screen conversion is the next frontend phase.</p></section>;
+  const router = useRouter()
+  return <Overview onAsk={(query) => router.push(`/search?q=${encodeURIComponent(query)}`)} />
 }

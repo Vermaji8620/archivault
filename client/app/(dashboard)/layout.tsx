@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
+import { DashboardShell } from '@/components/layout/DashboardShell';
 
 export default function DashboardLayout({ children }: Readonly<{ children: ReactNode }>) {
-  return <main>{children}</main>;
+  return <DashboardShell>{children}</DashboardShell>;
 }

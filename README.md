@@ -44,7 +44,7 @@ npm install
 npm run dev
 ```
 
-The client runs at `http://localhost:3000`. Its `.env.local` points to `http://localhost:4000/api`. Client pages are file-based under `client/app/`; the reference screen conversion is the next frontend phase.
+The client runs at `http://localhost:3000`. Its `.env.local` points to `http://localhost:4000/api`. Converted screens use file-based routes under `client/app/` and keep the original sample data and interactions. Backend data fetching and real authentication are not wired into the screens yet.
 
 ## Vercel projects
 
