@@ -1,3 +1,5 @@
-export default function DocumentsPage() {
-  return <section><h1>Documents</h1><p>Document library conversion is pending the frontend phase.</p></section>;
-}
+'use client'
+
+import Documents from '@/components/screens/Documents'
+
+export default function DocumentsPage() { return <Documents /> }

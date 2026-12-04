@@ -1,3 +1,6 @@
+import { Suspense } from 'react'
+import SearchRoute from '@/components/layout/SearchRoute'
+
 export default function SearchPage() {
-  return <section><h1>Knowledge Search</h1><p>Search and citation workflow conversion is pending the frontend phase.</p></section>;
+  return <Suspense fallback={<p className="text-sm text-ink-muted">Loading search…</p>}><SearchRoute /></Suspense>
 }

@@ -1,3 +1,5 @@
-export default function SourcesPage() {
-  return <section><h1>Data Sources</h1><p>Source management conversion is pending the frontend phase.</p></section>;
-}
+'use client'
+
+import Sources from '@/components/screens/Sources'
+
+export default function SourcesPage() { return <Sources /> }
