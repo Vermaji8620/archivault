@@ -1,0 +1,180 @@
+[
+  {
+    "q": "What were the key findings from our previous consulting engagements?",
+    "scanned": "42 engagement retrospectives",
+    "summary": "Across 42 archived engagement retrospectives, three findings come up again and again:",
+    "points": [
+      {
+        "text": "Data quality problems were the most common cause of delayed recommendations, cited in 15 of 42 engagements.",
+        "cites": [
+          1
+        ]
+      },
+      {
+        "text": "Engagements with an active executive sponsor on the client side were far more likely to reach implementation.",
+        "cites": [
+          2
+        ]
+      },
+      {
+        "text": "Gains lasted longest where operating changes were paired with changes to incentives.",
+        "cites": [
+          3
+        ]
+      }
+    ],
+    "closing": "Ask a follow-up to break these findings down by practice area or year.",
+    "citations": [
+      {
+        "docId": "d3",
+        "location": "Sheet \"Themes\", row 18",
+        "passage": "data availability and quality was cited as a delay factor in 15 of 42 engagements",
+        "relevance": 94
+      },
+      {
+        "docId": "d2",
+        "location": "Page 5",
+        "passage": "sustained executive sponsorship was the strongest predictor of whether recommendations reached implementation",
+        "relevance": 90
+      },
+      {
+        "docId": "d6",
+        "location": "Page 21",
+        "passage": "improvements were most durable where operating changes were matched with revised incentives",
+        "relevance": 86
+      }
+    ]
+  },
+  {
+    "q": "Find historical reports related to enterprise strategy.",
+    "scanned": "1,284 documents tagged strategy",
+    "summary": "I found 11 reports tagged enterprise strategy. The three most relevant are:",
+    "points": [
+      {
+        "text": "Enterprise Strategy Review 2025: a portfolio-office operating model with quarterly capital reviews.",
+        "cites": [
+          1
+        ]
+      },
+      {
+        "text": "Market Entry Proposal – Southeast Asia: a phased, partner-led entry strategy.",
+        "cites": [
+          2
+        ]
+      },
+      {
+        "text": "Supply Chain Resilience Assessment: strategic sourcing choices and their risk impact.",
+        "cites": [
+          3
+        ]
+      }
+    ],
+    "closing": "All three include reusable frameworks in their appendices.",
+    "citations": [
+      {
+        "docId": "d1",
+        "location": "Page 3",
+        "passage": "the recommended operating model consolidates regional strategy teams into a single portfolio office",
+        "relevance": 96
+      },
+      {
+        "docId": "d7",
+        "location": "Page 11",
+        "passage": "a phased entry through a local distribution partner lowers upfront capital while preserving brand control",
+        "relevance": 88
+      },
+      {
+        "docId": "d5",
+        "location": "Slide 14",
+        "passage": "dual-sourcing the top twelve components cut single-supplier exposure from 64% to 22% of spend",
+        "relevance": 83
+      }
+    ]
+  },
+  {
+    "q": "What solutions did we recommend for similar client challenges?",
+    "scanned": "318 recommendation sections",
+    "summary": "For clients facing slow decision-making and fragmented ownership, we most often recommended:",
+    "points": [
+      {
+        "text": "A single portfolio office that owns strategic priorities and capital allocation.",
+        "cites": [
+          1
+        ]
+      },
+      {
+        "text": "Dual-sourcing critical inputs to reduce concentration risk.",
+        "cites": [
+          2
+        ]
+      },
+      {
+        "text": "Incentive changes alongside operating changes, so new ways of working stick.",
+        "cites": [
+          3
+        ]
+      }
+    ],
+    "closing": "Tell me the client challenge in a sentence and I can narrow this to the closest matches.",
+    "citations": [
+      {
+        "docId": "d1",
+        "location": "Page 3",
+        "passage": "consolidates regional strategy teams into a single portfolio office with quarterly capital reviews",
+        "relevance": 92
+      },
+      {
+        "docId": "d5",
+        "location": "Slide 14",
+        "passage": "dual-sourcing the top twelve components cut single-supplier exposure",
+        "relevance": 87
+      },
+      {
+        "docId": "d6",
+        "location": "Page 21",
+        "passage": "operating changes were matched with revised incentives",
+        "relevance": 84
+      }
+    ]
+  },
+  {
+    "q": "Summarize previous engagement records related to this project.",
+    "scanned": "6 related engagement records",
+    "summary": "Using your open project (operating model redesign) as the reference, six earlier records are related. In short:",
+    "points": [
+      {
+        "text": "Two prior operating model engagements used the same diagnostic and wave-based rollout.",
+        "cites": [
+          1
+        ]
+      },
+      {
+        "text": "Workshop notes include a prioritisation framework reused on four later engagements.",
+        "cites": [
+          2
+        ]
+      },
+      {
+        "text": "Both earlier teams flagged executive sponsorship as the main risk to delivery.",
+        "cites": [
+          1
+        ]
+      }
+    ],
+    "closing": "Open any source to see the full passage, or ask for a one-page brief.",
+    "citations": [
+      {
+        "docId": "d2",
+        "location": "Page 11",
+        "passage": "workloads were grouped into migration waves based on dependency mapping and business criticality",
+        "relevance": 91
+      },
+      {
+        "docId": "d11",
+        "location": "Page 2",
+        "passage": "initiatives were scored on value, feasibility and time-to-impact to build the roadmap",
+        "relevance": 85
+      }
+    ]
+  }
+]

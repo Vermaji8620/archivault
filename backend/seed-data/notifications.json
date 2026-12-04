@@ -1,0 +1,26 @@
+[
+  {
+    "id": "n1",
+    "title": "Google Drive sync complete",
+    "body": "88 new documents are now searchable.",
+    "when": "2h",
+    "unread": true,
+    "kind": "ok"
+  },
+  {
+    "id": "n2",
+    "title": "1 document failed to process",
+    "body": "Pricing Transformation Playbook is password-protected.",
+    "when": "5h",
+    "unread": true,
+    "kind": "warn"
+  },
+  {
+    "id": "n3",
+    "title": "Lena Chen shared a collection",
+    "body": "“Cross-border data matters” · 9 documents",
+    "when": "1d",
+    "unread": false,
+    "kind": "info"
+  }
+]

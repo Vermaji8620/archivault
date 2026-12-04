@@ -1,0 +1,216 @@
+[
+  {
+    "id": "d1",
+    "name": "Enterprise Strategy Review 2025",
+    "type": "PDF",
+    "source": "sharepoint",
+    "folder": "Engagements",
+    "indexed": "2026-12-02",
+    "status": "Indexed",
+    "size": "6.2 MB",
+    "pages": 84,
+    "chunks": 312,
+    "author": "M. Alvarez",
+    "tags": [
+      "recent",
+      "shared"
+    ],
+    "excerpt": "The recommended operating model consolidates regional strategy teams into a single portfolio office with quarterly capital reviews."
+  },
+  {
+    "id": "d2",
+    "name": "Client Engagement Report – Operating Model",
+    "type": "DOCX",
+    "source": "gdrive",
+    "folder": "Engagements",
+    "indexed": "2026-12-01",
+    "status": "Indexed",
+    "size": "2.1 MB",
+    "pages": 46,
+    "chunks": 168,
+    "author": "R. Okafor",
+    "tags": [
+      "recent"
+    ],
+    "excerpt": "Sustained executive sponsorship was the strongest predictor of whether recommendations reached implementation."
+  },
+  {
+    "id": "d3",
+    "name": "Engagement Retrospectives 2018–2025",
+    "type": "XLSX",
+    "source": "gdrive",
+    "folder": "Firm Reviews",
+    "indexed": "2026-11-29",
+    "status": "Indexed",
+    "size": "1.4 MB",
+    "pages": 12,
+    "chunks": 94,
+    "author": "Knowledge team",
+    "tags": [
+      "shared"
+    ],
+    "excerpt": "Data availability and quality was cited as a delay factor in 15 of 42 engagements."
+  },
+  {
+    "id": "d4",
+    "name": "Legal Advisory Memo – Cross-border Data",
+    "type": "DOCX",
+    "source": "sharepoint",
+    "folder": "Legal Advisory",
+    "indexed": "2026-11-27",
+    "status": "Processing",
+    "size": "820 KB",
+    "pages": 18,
+    "chunks": 0,
+    "author": "L. Chen",
+    "tags": [
+      "recent"
+    ],
+    "excerpt": "Transfer impact assessments were completed for each processor located outside the jurisdiction."
+  },
+  {
+    "id": "d5",
+    "name": "Supply Chain Resilience Assessment",
+    "type": "PPTX",
+    "source": "sharepoint",
+    "folder": "Engagements",
+    "indexed": "2026-11-22",
+    "status": "Indexed",
+    "size": "14.8 MB",
+    "pages": 62,
+    "chunks": 141,
+    "author": "D. Patel",
+    "tags": [
+      "shared"
+    ],
+    "excerpt": "Dual-sourcing the top twelve components cut single-supplier exposure from 64% to 22% of spend."
+  },
+  {
+    "id": "d6",
+    "name": "Annual Business Performance Review",
+    "type": "PDF",
+    "source": "sharepoint",
+    "folder": "Firm Reviews",
+    "indexed": "2026-11-18",
+    "status": "Indexed",
+    "size": "5.3 MB",
+    "pages": 96,
+    "chunks": 355,
+    "author": "Finance office",
+    "tags": [],
+    "excerpt": "Improvements were most durable where operating changes were matched with revised incentives."
+  },
+  {
+    "id": "d7",
+    "name": "Market Entry Proposal – Southeast Asia",
+    "type": "DOCX",
+    "source": "gdrive",
+    "folder": "Proposals",
+    "indexed": "2026-11-15",
+    "status": "Indexed",
+    "size": "1.9 MB",
+    "pages": 34,
+    "chunks": 121,
+    "author": "S. Mercer",
+    "tags": [],
+    "excerpt": "A phased entry through a local distribution partner lowers upfront capital while preserving brand control."
+  },
+  {
+    "id": "d8",
+    "name": "Healthcare Market Research 2024",
+    "type": "PDF",
+    "source": "gdrive",
+    "folder": "Research",
+    "indexed": "2026-11-12",
+    "status": "Indexed",
+    "size": "3.6 MB",
+    "pages": 64,
+    "chunks": 186,
+    "author": "Research team",
+    "tags": [
+      "shared"
+    ],
+    "excerpt": "Ambulatory and virtual-care channels are expected to absorb a growing share of outpatient volume."
+  },
+  {
+    "id": "d9",
+    "name": "Pricing Transformation Playbook",
+    "type": "PPTX",
+    "source": "sharepoint",
+    "folder": "Research",
+    "indexed": "2026-11-08",
+    "status": "Failed",
+    "size": "22.5 MB",
+    "pages": 0,
+    "chunks": 0,
+    "author": "Unknown",
+    "tags": [],
+    "excerpt": "File is password-protected, so content could not be extracted."
+  },
+  {
+    "id": "d10",
+    "name": "Due Diligence Checklist – Mid-market M&A",
+    "type": "XLSX",
+    "source": "sharepoint",
+    "folder": "Legal Advisory",
+    "indexed": "2026-11-04",
+    "status": "Indexed",
+    "size": "310 KB",
+    "pages": 6,
+    "chunks": 38,
+    "author": "Transactions group",
+    "tags": [],
+    "excerpt": "Material contracts with change-of-control clauses must be flagged before signing."
+  },
+  {
+    "id": "d11",
+    "name": "Digital Roadmap Workshop Notes",
+    "type": "DOCX",
+    "source": "gdrive",
+    "folder": "Engagements",
+    "indexed": "2026-10-30",
+    "status": "Indexed",
+    "size": "640 KB",
+    "pages": 9,
+    "chunks": 27,
+    "author": "Workshop team",
+    "tags": [
+      "archived"
+    ],
+    "excerpt": "Initiatives were scored on value, feasibility and time-to-impact to build the roadmap."
+  },
+  {
+    "id": "d12",
+    "name": "Regulatory Compliance Program Review 2019",
+    "type": "PDF",
+    "source": "sharepoint",
+    "folder": "Legal Advisory",
+    "indexed": "2026-10-21",
+    "status": "Indexed",
+    "size": "4.1 MB",
+    "pages": 58,
+    "chunks": 204,
+    "author": "Compliance practice",
+    "tags": [
+      "archived"
+    ],
+    "excerpt": "Control testing was centralised, reducing duplicated reviews across business units."
+  },
+  {
+    "id": "d13",
+    "name": "Q4 Partner Meeting Notes",
+    "type": "DOCX",
+    "source": "gdrive",
+    "folder": "Firm Reviews",
+    "indexed": "2026-12-03",
+    "status": "Queued",
+    "size": "210 KB",
+    "pages": 5,
+    "chunks": 0,
+    "author": "Partner office",
+    "tags": [
+      "recent"
+    ],
+    "excerpt": "Waiting in the queue for content extraction."
+  }
+]

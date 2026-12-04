@@ -1,0 +1,25 @@
+[
+  {
+    "key": "sample-workspace-settings",
+    "name": "Simone Mercer",
+    "email": "simone.mercer@example.com",
+    "title": "Knowledge Lead",
+    "timezone": "Asia/Kolkata",
+    "workspaceName": "Hale & Partners",
+    "language": "English",
+    "model": "gpt-4o (Azure OpenAI)",
+    "temperature": 0.2,
+    "topK": 8,
+    "requireCitations": true,
+    "showConfidence": true,
+    "followUps": true,
+    "notifSync": true,
+    "notifFail": true,
+    "notifShare": false,
+    "digest": "Weekly",
+    "sso": true,
+    "mfa": true,
+    "timeout": "8 hours",
+    "exportAllowed": false
+  }
+]

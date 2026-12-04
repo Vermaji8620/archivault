@@ -1,0 +1,31 @@
+# Local environment secrets
+.env
+.env.*
+!.env.example
+!.env.local.example
+
+# Dependencies and generated output
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+dist/
+**/dist/
+coverage/
+.vercel/
+**/.vercel/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Supplied demo/reference source (keep out of commits)
+/demo/
+/archivault.md
+/ArchiVault-dashboard.zip
+

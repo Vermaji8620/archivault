@@ -1,0 +1,120 @@
+[
+  {
+    "key": "ingest-d1",
+    "documentId": "d1",
+    "sourceId": "sharepoint",
+    "status": "Indexed",
+    "updatedAt": "2026-12-02",
+    "pages": 84,
+    "chunks": 312
+  },
+  {
+    "key": "ingest-d2",
+    "documentId": "d2",
+    "sourceId": "gdrive",
+    "status": "Indexed",
+    "updatedAt": "2026-12-01",
+    "pages": 46,
+    "chunks": 168
+  },
+  {
+    "key": "ingest-d3",
+    "documentId": "d3",
+    "sourceId": "gdrive",
+    "status": "Indexed",
+    "updatedAt": "2026-11-29",
+    "pages": 12,
+    "chunks": 94
+  },
+  {
+    "key": "ingest-d4",
+    "documentId": "d4",
+    "sourceId": "sharepoint",
+    "status": "Processing",
+    "updatedAt": "2026-11-27",
+    "pages": 18,
+    "chunks": 0
+  },
+  {
+    "key": "ingest-d5",
+    "documentId": "d5",
+    "sourceId": "sharepoint",
+    "status": "Indexed",
+    "updatedAt": "2026-11-22",
+    "pages": 62,
+    "chunks": 141
+  },
+  {
+    "key": "ingest-d6",
+    "documentId": "d6",
+    "sourceId": "sharepoint",
+    "status": "Indexed",
+    "updatedAt": "2026-11-18",
+    "pages": 96,
+    "chunks": 355
+  },
+  {
+    "key": "ingest-d7",
+    "documentId": "d7",
+    "sourceId": "gdrive",
+    "status": "Indexed",
+    "updatedAt": "2026-11-15",
+    "pages": 34,
+    "chunks": 121
+  },
+  {
+    "key": "ingest-d8",
+    "documentId": "d8",
+    "sourceId": "gdrive",
+    "status": "Indexed",
+    "updatedAt": "2026-11-12",
+    "pages": 64,
+    "chunks": 186
+  },
+  {
+    "key": "ingest-d9",
+    "documentId": "d9",
+    "sourceId": "sharepoint",
+    "status": "Failed",
+    "updatedAt": "2026-11-08",
+    "pages": 0,
+    "chunks": 0,
+    "error": "File is password-protected, so content could not be extracted."
+  },
+  {
+    "key": "ingest-d10",
+    "documentId": "d10",
+    "sourceId": "sharepoint",
+    "status": "Indexed",
+    "updatedAt": "2026-11-04",
+    "pages": 6,
+    "chunks": 38
+  },
+  {
+    "key": "ingest-d11",
+    "documentId": "d11",
+    "sourceId": "gdrive",
+    "status": "Indexed",
+    "updatedAt": "2026-10-30",
+    "pages": 9,
+    "chunks": 27
+  },
+  {
+    "key": "ingest-d12",
+    "documentId": "d12",
+    "sourceId": "sharepoint",
+    "status": "Indexed",
+    "updatedAt": "2026-10-21",
+    "pages": 58,
+    "chunks": 204
+  },
+  {
+    "key": "ingest-d13",
+    "documentId": "d13",
+    "sourceId": "gdrive",
+    "status": "Queued",
+    "updatedAt": "2026-12-03",
+    "pages": 5,
+    "chunks": 0
+  }
+]

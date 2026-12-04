@@ -1,0 +1,17 @@
+[
+  {
+    "key": "sharepoint",
+    "id": "sharepoint",
+    "label": "SharePoint"
+  },
+  {
+    "key": "gdrive",
+    "id": "gdrive",
+    "label": "Google Drive"
+  },
+  {
+    "key": "fileserver",
+    "id": "fileserver",
+    "label": "Network File Server"
+  }
+]

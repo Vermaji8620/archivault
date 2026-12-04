@@ -1,0 +1,56 @@
+[
+  {
+    "id": "m1",
+    "name": "Simone Mercer",
+    "email": "simone.mercer@example.com",
+    "role": "Admin",
+    "team": "Knowledge Management",
+    "status": "Active",
+    "last": "Now"
+  },
+  {
+    "id": "m2",
+    "name": "Rafael Okafor",
+    "email": "rafael.okafor@example.com",
+    "role": "Editor",
+    "team": "Strategy",
+    "status": "Active",
+    "last": "12 min ago"
+  },
+  {
+    "id": "m3",
+    "name": "Lena Chen",
+    "email": "lena.chen@example.com",
+    "role": "Editor",
+    "team": "Legal Advisory",
+    "status": "Active",
+    "last": "1 hour ago"
+  },
+  {
+    "id": "m4",
+    "name": "Dev Patel",
+    "email": "dev.patel@example.com",
+    "role": "Viewer",
+    "team": "Operations",
+    "status": "Active",
+    "last": "Yesterday"
+  },
+  {
+    "id": "m5",
+    "name": "Marta Alvarez",
+    "email": "marta.alvarez@example.com",
+    "role": "Viewer",
+    "team": "Financial Services",
+    "status": "Active",
+    "last": "2 days ago"
+  },
+  {
+    "id": "m6",
+    "name": "Jonah Reyes",
+    "email": "jonah.reyes@example.com",
+    "role": "Viewer",
+    "team": "Strategy",
+    "status": "Invited",
+    "last": "—"
+  }
+]

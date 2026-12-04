@@ -1,0 +1,466 @@
+[
+  {
+    "key": "reference-analytics",
+    "totals": {
+      "7D": {
+        "docs": "1,351",
+        "queries": "2,618",
+        "latency": "1.3s"
+      },
+      "30D": {
+        "docs": "6,660",
+        "queries": "14,440",
+        "latency": "1.4s"
+      },
+      "90D": {
+        "docs": "24,020",
+        "queries": "34,850",
+        "latency": "1.5s"
+      }
+    },
+    "ingestion": {
+      "7D": [
+        {
+          "label": "Thu",
+          "docs": 182,
+          "chunks": 6.1
+        },
+        {
+          "label": "Fri",
+          "docs": 240,
+          "chunks": 8.4
+        },
+        {
+          "label": "Sat",
+          "docs": 64,
+          "chunks": 2.2
+        },
+        {
+          "label": "Sun",
+          "docs": 41,
+          "chunks": 1.4
+        },
+        {
+          "label": "Mon",
+          "docs": 268,
+          "chunks": 9.3
+        },
+        {
+          "label": "Tue",
+          "docs": 301,
+          "chunks": 10.6
+        },
+        {
+          "label": "Wed",
+          "docs": 255,
+          "chunks": 8.9
+        }
+      ],
+      "30D": [
+        {
+          "label": "Nov 4",
+          "docs": 620,
+          "chunks": 21
+        },
+        {
+          "label": "Nov 8",
+          "docs": 710,
+          "chunks": 24
+        },
+        {
+          "label": "Nov 12",
+          "docs": 680,
+          "chunks": 23
+        },
+        {
+          "label": "Nov 16",
+          "docs": 840,
+          "chunks": 29
+        },
+        {
+          "label": "Nov 20",
+          "docs": 910,
+          "chunks": 31
+        },
+        {
+          "label": "Nov 24",
+          "docs": 870,
+          "chunks": 30
+        },
+        {
+          "label": "Nov 28",
+          "docs": 990,
+          "chunks": 34
+        },
+        {
+          "label": "Dec 2",
+          "docs": 1040,
+          "chunks": 36
+        }
+      ],
+      "90D": [
+        {
+          "label": "Sep 1",
+          "docs": 1800,
+          "chunks": 62
+        },
+        {
+          "label": "Sep 2",
+          "docs": 2100,
+          "chunks": 70
+        },
+        {
+          "label": "Oct 3",
+          "docs": 2350,
+          "chunks": 81
+        },
+        {
+          "label": "Oct 4",
+          "docs": 2200,
+          "chunks": 76
+        },
+        {
+          "label": "Oct 5",
+          "docs": 2700,
+          "chunks": 92
+        },
+        {
+          "label": "Nov 6",
+          "docs": 2900,
+          "chunks": 99
+        },
+        {
+          "label": "Nov 7",
+          "docs": 3150,
+          "chunks": 108
+        },
+        {
+          "label": "Nov 8",
+          "docs": 3300,
+          "chunks": 114
+        },
+        {
+          "label": "Dec 9",
+          "docs": 3520,
+          "chunks": 121
+        }
+      ]
+    },
+    "queries": {
+      "7D": [
+        {
+          "label": "Thu",
+          "queries": 410,
+          "accuracy": 83
+        },
+        {
+          "label": "Fri",
+          "queries": 452,
+          "accuracy": 84
+        },
+        {
+          "label": "Sat",
+          "queries": 120,
+          "accuracy": 82
+        },
+        {
+          "label": "Sun",
+          "queries": 96,
+          "accuracy": 85
+        },
+        {
+          "label": "Mon",
+          "queries": 498,
+          "accuracy": 84
+        },
+        {
+          "label": "Tue",
+          "queries": 530,
+          "accuracy": 84
+        },
+        {
+          "label": "Wed",
+          "queries": 512,
+          "accuracy": 84
+        }
+      ],
+      "30D": [
+        {
+          "label": "Nov 4",
+          "queries": 1450,
+          "accuracy": 80
+        },
+        {
+          "label": "Nov 8",
+          "queries": 1620,
+          "accuracy": 81
+        },
+        {
+          "label": "Nov 12",
+          "queries": 1580,
+          "accuracy": 81
+        },
+        {
+          "label": "Nov 16",
+          "queries": 1800,
+          "accuracy": 82
+        },
+        {
+          "label": "Nov 20",
+          "queries": 1910,
+          "accuracy": 83
+        },
+        {
+          "label": "Nov 24",
+          "queries": 1860,
+          "accuracy": 83
+        },
+        {
+          "label": "Nov 28",
+          "queries": 2040,
+          "accuracy": 84
+        },
+        {
+          "label": "Dec 2",
+          "queries": 2180,
+          "accuracy": 84
+        }
+      ],
+      "90D": [
+        {
+          "label": "W1",
+          "queries": 2900,
+          "accuracy": 76
+        },
+        {
+          "label": "W2",
+          "queries": 3200,
+          "accuracy": 77
+        },
+        {
+          "label": "W3",
+          "queries": 3350,
+          "accuracy": 79
+        },
+        {
+          "label": "W4",
+          "queries": 3600,
+          "accuracy": 80
+        },
+        {
+          "label": "W5",
+          "queries": 3900,
+          "accuracy": 81
+        },
+        {
+          "label": "W6",
+          "queries": 4100,
+          "accuracy": 82
+        },
+        {
+          "label": "W7",
+          "queries": 4380,
+          "accuracy": 83
+        },
+        {
+          "label": "W8",
+          "queries": 4600,
+          "accuracy": 84
+        },
+        {
+          "label": "W9",
+          "queries": 4820,
+          "accuracy": 84
+        }
+      ]
+    },
+    "processing": {
+      "7D": [
+        {
+          "label": "Thu",
+          "Indexed": 173,
+          "Failed": 2
+        },
+        {
+          "label": "Fri",
+          "Indexed": 228,
+          "Failed": 4
+        },
+        {
+          "label": "Sat",
+          "Indexed": 61,
+          "Failed": 1
+        },
+        {
+          "label": "Sun",
+          "Indexed": 39,
+          "Failed": 1
+        },
+        {
+          "label": "Mon",
+          "Indexed": 255,
+          "Failed": 5
+        },
+        {
+          "label": "Tue",
+          "Indexed": 286,
+          "Failed": 4
+        },
+        {
+          "label": "Wed",
+          "Indexed": 242,
+          "Failed": 4
+        }
+      ],
+      "30D": [
+        {
+          "label": "Nov 4",
+          "Indexed": 589,
+          "Failed": 7
+        },
+        {
+          "label": "Nov 8",
+          "Indexed": 675,
+          "Failed": 12
+        },
+        {
+          "label": "Nov 12",
+          "Indexed": 646,
+          "Failed": 15
+        },
+        {
+          "label": "Nov 16",
+          "Indexed": 798,
+          "Failed": 12
+        },
+        {
+          "label": "Nov 20",
+          "Indexed": 865,
+          "Failed": 18
+        },
+        {
+          "label": "Nov 24",
+          "Indexed": 827,
+          "Failed": 10
+        },
+        {
+          "label": "Nov 28",
+          "Indexed": 941,
+          "Failed": 17
+        },
+        {
+          "label": "Dec 2",
+          "Indexed": 988,
+          "Failed": 23
+        }
+      ],
+      "90D": [
+        {
+          "label": "Sep 1",
+          "Indexed": 1710,
+          "Failed": 22
+        },
+        {
+          "label": "Sep 2",
+          "Indexed": 1995,
+          "Failed": 36
+        },
+        {
+          "label": "Oct 3",
+          "Indexed": 2233,
+          "Failed": 52
+        },
+        {
+          "label": "Oct 4",
+          "Indexed": 2090,
+          "Failed": 32
+        },
+        {
+          "label": "Oct 5",
+          "Indexed": 2565,
+          "Failed": 53
+        },
+        {
+          "label": "Nov 6",
+          "Indexed": 2755,
+          "Failed": 35
+        },
+        {
+          "label": "Nov 7",
+          "Indexed": 2993,
+          "Failed": 54
+        },
+        {
+          "label": "Nov 8",
+          "Indexed": 3135,
+          "Failed": 73
+        },
+        {
+          "label": "Dec 9",
+          "Indexed": 3344,
+          "Failed": 51
+        }
+      ]
+    },
+    "statusBreakdown": [
+      {
+        "name": "Indexed",
+        "value": 8640,
+        "tone": "brand"
+      },
+      {
+        "name": "Processing",
+        "value": 412,
+        "tone": "soft"
+      },
+      {
+        "name": "Queued",
+        "value": 198,
+        "tone": "softer"
+      },
+      {
+        "name": "Failed",
+        "value": 37,
+        "tone": "warn"
+      }
+    ],
+    "sourceSplit": [
+      {
+        "name": "SharePoint",
+        "value": 62,
+        "tone": "brand"
+      },
+      {
+        "name": "Google Drive",
+        "value": 38,
+        "tone": "soft"
+      }
+    ],
+    "categories": [
+      {
+        "name": "Strategy",
+        "value": 26
+      },
+      {
+        "name": "Operations",
+        "value": 19
+      },
+      {
+        "name": "Legal advisory",
+        "value": 17
+      },
+      {
+        "name": "Financial services",
+        "value": 14
+      },
+      {
+        "name": "Healthcare",
+        "value": 12
+      },
+      {
+        "name": "M&A",
+        "value": 9
+      }
+    ]
+  }
+]

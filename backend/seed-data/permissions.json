@@ -1,0 +1,50 @@
+[
+  {
+    "label": "Search and ask the AI",
+    "roles": {
+      "Admin": true,
+      "Editor": true,
+      "Viewer": true
+    }
+  },
+  {
+    "label": "Open cited source documents",
+    "roles": {
+      "Admin": true,
+      "Editor": true,
+      "Viewer": true
+    }
+  },
+  {
+    "label": "Upload and tag documents",
+    "roles": {
+      "Admin": true,
+      "Editor": true,
+      "Viewer": false
+    }
+  },
+  {
+    "label": "Manage collections",
+    "roles": {
+      "Admin": true,
+      "Editor": true,
+      "Viewer": false
+    }
+  },
+  {
+    "label": "Connect data sources",
+    "roles": {
+      "Admin": true,
+      "Editor": false,
+      "Viewer": false
+    }
+  },
+  {
+    "label": "Manage members and roles",
+    "roles": {
+      "Admin": true,
+      "Editor": false,
+      "Viewer": false
+    }
+  }
+]

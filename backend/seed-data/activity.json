@@ -1,0 +1,38 @@
+[
+  {
+    "who": "Rafael Okafor",
+    "what": "asked “What solutions did we recommend for similar client challenges?”",
+    "when": "12 min ago",
+    "kind": "search"
+  },
+  {
+    "who": "Google Drive",
+    "what": "nightly sync finished: 88 documents indexed",
+    "when": "2 hours ago",
+    "kind": "sync"
+  },
+  {
+    "who": "Lena Chen",
+    "what": "uploaded Legal Advisory Memo – Cross-border Data",
+    "when": "3 hours ago",
+    "kind": "upload"
+  },
+  {
+    "who": "Simone Mercer",
+    "what": "invited Jonah Reyes as Viewer",
+    "when": "Yesterday",
+    "kind": "member"
+  },
+  {
+    "who": "SharePoint",
+    "what": "sync finished: 1,204 documents indexed, 2 failed",
+    "when": "Yesterday",
+    "kind": "sync"
+  },
+  {
+    "who": "Dev Patel",
+    "what": "created collection “Supply chain cases”",
+    "when": "2 days ago",
+    "kind": "collection"
+  }
+]

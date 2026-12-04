@@ -1,0 +1,52 @@
+[
+  {
+    "id": "sharepoint",
+    "name": "Microsoft SharePoint",
+    "api": "Microsoft Graph API",
+    "description": "Engagement sites, document libraries and team folders across your Microsoft 365 tenant.",
+    "status": "connected",
+    "lastSync": "12 min ago",
+    "documentCount": 5760,
+    "syncProgress": 100,
+    "schedule": "Every hour",
+    "locations": [
+      "Engagements",
+      "Firm Reviews",
+      "Legal Advisory",
+      "+15 sites"
+    ],
+    "isDemo": false
+  },
+  {
+    "id": "gdrive",
+    "name": "Google Drive",
+    "api": "Google Drive API",
+    "description": "Shared drives and research folders used by your consulting and research teams.",
+    "status": "syncing",
+    "lastSync": "Syncing now",
+    "documentCount": 3527,
+    "syncProgress": 38,
+    "schedule": "Nightly",
+    "locations": [
+      "Research",
+      "Proposals",
+      "Retrospectives"
+    ],
+    "isDemo": false
+  },
+  {
+    "id": "fileserver",
+    "name": "Network File Servers",
+    "api": "On-premises sync agent",
+    "description": "Legacy archives on SMB file shares, including scanned records from earlier engagements.",
+    "status": "disconnected",
+    "lastSync": "Never",
+    "documentCount": 0,
+    "syncProgress": 0,
+    "schedule": "Weekly",
+    "locations": [],
+    "isDemo": true,
+    "path": "\\\\fs01\\engagements",
+    "auth": "Service account"
+  }
+]

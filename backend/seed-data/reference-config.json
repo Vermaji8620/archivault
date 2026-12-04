@@ -1,0 +1,311 @@
+[
+  {
+    "key": "frontend-reference-config",
+    "routes": [
+      {
+        "id": "overview",
+        "label": "Overview"
+      },
+      {
+        "id": "search",
+        "label": "AI Knowledge Search"
+      },
+      {
+        "id": "documents",
+        "label": "Documents"
+      },
+      {
+        "id": "sources",
+        "label": "Data Sources"
+      },
+      {
+        "id": "analytics",
+        "label": "Analytics"
+      },
+      {
+        "id": "team",
+        "label": "Team & Workspace"
+      },
+      {
+        "id": "settings",
+        "label": "Settings"
+      }
+    ],
+    "documentStatusOptions": [
+      "Indexed",
+      "Processing",
+      "Failed",
+      "Queued"
+    ],
+    "documentTypeOptions": [
+      "PDF",
+      "DOCX",
+      "PPTX",
+      "XLSX"
+    ],
+    "documentTabs": [
+      "all",
+      "recent",
+      "shared",
+      "archived"
+    ],
+    "layouts": [
+      "list",
+      "grid"
+    ],
+    "search": {
+      "steps": [
+        "Understanding your question",
+        "Searching 500K+ document chunks",
+        "Ranking the most relevant passages",
+        "Writing a grounded answer"
+      ],
+      "sourceFilters": [
+        {
+          "value": "all",
+          "label": "All"
+        },
+        {
+          "value": "sharepoint",
+          "label": "SharePoint"
+        },
+        {
+          "value": "gdrive",
+          "label": "Google Drive"
+        },
+        {
+          "value": "fileserver",
+          "label": "Network File Server"
+        }
+      ],
+      "dateFilters": [
+        {
+          "value": "any",
+          "label": "Any time"
+        },
+        {
+          "value": "1y",
+          "label": "Past year"
+        },
+        {
+          "value": "5y",
+          "label": "Past 5 years"
+        }
+      ],
+      "noMatchBehavior": "Display demo-mode explanation with no citations.",
+      "noMatch": {
+        "summary": "In the live product, ArchiVault would search your connected SharePoint and Google Drive content for this question and cite every passage it uses.",
+        "closing": "This demo only holds sample answers for the suggested questions. Try one of those to see a fully sourced answer."
+      }
+    },
+    "ranges": [
+      "7D",
+      "30D",
+      "90D"
+    ],
+    "sourceStatuses": [
+      "connected",
+      "syncing",
+      "disconnected",
+      "connecting"
+    ],
+    "syncSchedules": [
+      "Every hour",
+      "Nightly",
+      "Weekly"
+    ],
+    "sourceAuthOptions": [
+      "Service account",
+      "Kerberos"
+    ],
+    "settingsOptions": {
+      "timezones": [
+        "Asia/Kolkata",
+        "America/New_York",
+        "Europe/London",
+        "Asia/Singapore"
+      ],
+      "themes": [
+        {
+          "value": "light",
+          "label": "Light"
+        },
+        {
+          "value": "dark",
+          "label": "Dark"
+        },
+        {
+          "value": "system",
+          "label": "System"
+        }
+      ],
+      "languages": [
+        "English",
+        "French",
+        "German",
+        "Spanish"
+      ],
+      "models": [
+        "gpt-4o (Azure OpenAI)",
+        "gpt-4o-mini (Azure OpenAI)"
+      ],
+      "digests": [
+        "Off",
+        "Daily",
+        "Weekly"
+      ],
+      "sessionTimeouts": [
+        "1 hour",
+        "8 hours",
+        "24 hours"
+      ],
+      "topK": {
+        "min": 3,
+        "max": 20
+      },
+      "temperature": {
+        "min": 0,
+        "max": 1,
+        "step": 0.1
+      },
+      "integrationSources": [
+        {
+          "id": "sharepoint",
+          "name": "Microsoft SharePoint",
+          "status": "Connected"
+        },
+        {
+          "id": "gdrive",
+          "name": "Google Drive",
+          "status": "Connected"
+        },
+        {
+          "id": "fileserver",
+          "name": "Network File Servers",
+          "status": "Not connected"
+        }
+      ]
+    },
+    "uploadLimit": 8,
+    "loginPreview": {
+      "question": "What did we recommend for similar client challenges?",
+      "sources": [
+        {
+          "title": "Enterprise Strategy Review",
+          "metadata": "SharePoint · p. 3",
+          "relevance": 96
+        },
+        {
+          "title": "Supply Chain Resilience",
+          "metadata": "SharePoint · slide 14",
+          "relevance": 87
+        }
+      ],
+      "statement": "Every answer cites its sources"
+    },
+    "teamRoleDescriptions": {
+      "Admin": "Full control",
+      "Editor": "Upload & curate",
+      "Viewer": "Search & read"
+    },
+    "sourceFeatures": [
+      {
+        "title": "Source permissions respected",
+        "body": "Answers only cite documents the person asking can already open."
+      },
+      {
+        "title": "Metadata preserved",
+        "body": "Author, client matter, dates and folder paths travel with every chunk."
+      },
+      {
+        "title": "Incremental sync",
+        "body": "After the first crawl, only new and changed files are re-processed."
+      }
+    ],
+    "help": [
+      {
+        "title": "Getting started guide",
+        "body": "How indexing, search and citations work."
+      },
+      {
+        "title": "Ask the team",
+        "body": "Questions about your pilot workspace."
+      },
+      {
+        "title": "support@archivault.example",
+        "body": "Example address for this demo."
+      }
+    ],
+    "documentSortOptions": [
+      "name",
+      "type",
+      "source",
+      "indexed",
+      "status"
+    ],
+    "uiDefaults": {
+      "dateRange": "30D",
+      "documentTab": "all",
+      "documentLayout": "list",
+      "searchSourceFilter": "all",
+      "searchDateFilter": "any",
+      "theme": "system"
+    },
+    "loginProviders": [
+      {
+        "id": "microsoft",
+        "name": "Microsoft"
+      },
+      {
+        "id": "google",
+        "name": "Google"
+      }
+    ],
+    "rangeOptions": [
+      {
+        "value": "7D",
+        "label": "Last 7 days"
+      },
+      {
+        "value": "30D",
+        "label": "30 days"
+      },
+      {
+        "value": "90D",
+        "label": "90 days"
+      }
+    ],
+    "documentViews": [
+      {
+        "value": "all",
+        "label": "All Documents"
+      },
+      {
+        "value": "recent",
+        "label": "Recent"
+      },
+      {
+        "value": "shared",
+        "label": "Shared"
+      },
+      {
+        "value": "archived",
+        "label": "Archived"
+      }
+    ],
+    "layoutOptions": [
+      {
+        "value": "list",
+        "label": "List"
+      },
+      {
+        "value": "grid",
+        "label": "Grid"
+      }
+    ],
+    "disclaimers": {
+      "search": "This demo only holds sample answers for the suggested questions. Try one of those to see a fully sourced answer.",
+      "analytics": "The 84% answer accuracy and 500K+ document chunks come from the ArchiVault case study. All other analytics are illustrative sample data and are not connected to live systems."
+    }
+  }
+]
