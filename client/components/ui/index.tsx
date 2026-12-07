@@ -238,7 +238,14 @@ export function CountUp({ value, className }: { value: string; className?: strin
   const target = m ? parseFloat(m[2].replace(/,/g, '')) : 0
   const [shown, setShown] = useState(reduce || !m ? value : m[1] + '0' + m[3])
   useEffect(() => {
-    if (!m || reduce || !inView) return
+    if (!m || reduce) {
+      setShown(value)
+      return
+    }
+    if (!inView) {
+      setShown(m[1] + '0' + m[3])
+      return
+    }
     const decimals = (m[2].split('.')[1] || '').length
     const c = animate(target * 0.4, target, {
       duration: 1.1,
@@ -247,7 +254,7 @@ export function CountUp({ value, className }: { value: string; className?: strin
       onComplete: () => setShown(value),
     })
     return () => c.stop()
-  }, [inView]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, inView, reduce]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <span ref={ref} className={cx('tabular-nums', className)}>
       {shown}

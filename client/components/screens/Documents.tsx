@@ -3,16 +3,27 @@
 import Link from 'next/link'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronsUpDown, Eye, Folder, FolderOpen, LayoutGrid, List, Search, Sparkles, Upload, UploadCloud, X } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segmented, SourceIcon, StatusBadge, cx, useToast } from '../ui'
-import { DOCS, FOLDERS, SOURCE_LABEL, formatDate } from '../../lib/data'
+import { ApiError, apiRequest } from '../../lib/api'
+import type { ApiList } from '../../lib/api'
+import { SOURCE_LABEL, formatDate } from '../../lib/data'
 import type { Doc, DocType } from '../../lib/data'
 import { ease, fadeUp, listVariants } from '../../lib/motion'
 
 type Tab = 'all' | 'recent' | 'shared' | 'archived'
 type SortKey = 'name' | 'type' | 'source' | 'indexed' | 'status'
 type Upload = { id: string; name: string; size: string; progress: number }
+type ApiDocument = Omit<Doc, 'indexed' | 'size' | 'pages' | 'chunks' | 'author' | 'excerpt' | 'tags'> & {
+  indexed?: string | null
+  size?: string | null
+  pages?: number | null
+  chunks?: number | null
+  author?: string | null
+  excerpt?: string | null
+  tags?: Doc['tags'] | null
+}
 
 const COLLECTIONS = [
   { name: 'Supply chain cases', count: 7 },
@@ -21,8 +32,9 @@ const COLLECTIONS = [
 
 function inTab(d: Doc, t: Tab) {
   if (t === 'archived') return d.tags.includes('archived')
+  if (t === 'all') return true
   if (d.tags.includes('archived')) return false
-  return t === 'all' || d.tags.includes(t)
+  return d.tags.includes(t)
 }
 
 function extType(name: string): DocType {
@@ -30,9 +42,26 @@ function extType(name: string): DocType {
   return e === 'DOCX' || e === 'PPTX' || e === 'XLSX' ? e : 'PDF'
 }
 
+function normalizeDocument(document: ApiDocument): Doc {
+  return {
+    ...document,
+    indexed: document.indexed ?? '',
+    size: document.size ?? '—',
+    pages: document.pages ?? 0,
+    chunks: document.chunks ?? 0,
+    author: document.author ?? 'Unknown',
+    excerpt: document.excerpt ?? '',
+    tags: document.tags ?? [],
+  }
+}
+
 export default function Documents() {
   const toast = useToast()
-  const [docs, setDocs] = useState<Doc[]>(DOCS)
+  const [docs, setDocs] = useState<Doc[]>([])
+  const [folders, setFolders] = useState<string[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [reload, setReload] = useState(0)
   const [tab, setTab] = useState<Tab>('all')
   const [folder, setFolder] = useState<string | null>(null)
   const [q, setQ] = useState('')
@@ -47,15 +76,39 @@ export default function Documents() {
   const [drag, setDrag] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
+  const loadData = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const [documentResult, folderResult] = await Promise.all([
+        apiRequest<ApiList<ApiDocument>>('/api/documents'),
+        apiRequest<ApiList<{ name: string }>>('/api/folders'),
+      ])
+      setDocs(documentResult.data.map(normalizeDocument))
+      setFolders(folderResult.data.map((item) => item.name))
+    } catch (error) {
+      setLoadError(error instanceof ApiError ? error.message : 'Documents could not be loaded. Check your connection and try again.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void loadData() }, [loadData, reload])
+
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return docs
-      .filter((d) => (folder ? d.folder === folder && !d.tags.includes('archived') : inTab(d, tab)))
+      .filter((d) => (!folder || d.folder === folder) && inTab(d, tab))
       .filter((d) => !needle || d.name.toLowerCase().includes(needle) || d.author.toLowerCase().includes(needle))
       .filter((d) => (src === 'all' || d.source === src) && (type === 'all' || d.type === type) && (status === 'all' || d.status === status))
       .sort((a, b) => {
-        const av = sort.key === 'source' ? SOURCE_LABEL[a.source] : a[sort.key]
-        const bv = sort.key === 'source' ? SOURCE_LABEL[b.source] : b[sort.key]
+        const value = (document: Doc) => sort.key === 'source'
+          ? SOURCE_LABEL[document.source]
+          : sort.key === 'indexed' && document.status !== 'Indexed'
+            ? ''
+            : document[sort.key]
+        const av = value(a)
+        const bv = value(b)
         return av < bv ? -sort.dir : av > bv ? sort.dir : 0
       })
   }, [docs, tab, folder, q, src, type, status, sort])
@@ -133,13 +186,13 @@ export default function Documents() {
         <Card hover={false} className="p-3 lg:sticky lg:top-24 lg:w-64 lg:flex-none">
           <p className="eyebrow px-3 pb-2 pt-2">Folders</p>
           <div className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">
-            {FOLDERS.map((f) => {
+            {folders.map((f) => {
               const on = folder === f
               const Icon = on ? FolderOpen : Folder
               return (
                 <button key={f} onClick={() => setFolder(on ? null : f)} className={cx('flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors lg:w-full', on ? 'bg-brand-50 text-brand-600' : 'text-ink-2 hover:bg-canvas')}>
                   <Icon size={16} /> <span className="flex-1 whitespace-nowrap text-left">{f}</span>
-                  <span className="text-xs text-ink-muted">{docs.filter((d) => d.folder === f && !d.tags.includes('archived')).length}</span>
+                  <span className="text-xs text-ink-muted">{docs.filter((d) => d.folder === f && inTab(d, tab)).length}</span>
                 </button>
               )
             })}
@@ -147,7 +200,7 @@ export default function Documents() {
           <p className="eyebrow px-3 pb-2 pt-5">Collections</p>
           <div className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">
             {COLLECTIONS.map((c) => (
-              <button key={c.name} onClick={() => toast(`Collections open in the full product; “${c.name}” is sample data`)} className="flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 transition-colors hover:bg-canvas lg:w-full">
+              <button key={c.name} onClick={() => toast(`Collections open in the full product; “${c.name}” is demo data`)} className="flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 transition-colors hover:bg-canvas lg:w-full">
                 <span className="h-2.5 w-2.5 flex-none rounded-[4px] bg-brand-200" /> <span className="flex-1 whitespace-nowrap text-left">{c.name}</span> <span className="text-xs text-ink-muted">{c.count}</span>
               </button>
             ))}
@@ -192,7 +245,11 @@ export default function Documents() {
           </div>
 
           <div className="mt-3">
-            {rows.length === 0 ? (
+            {loadError ? (
+              <EmptyState icon={<Search size={22} />} title="Documents unavailable" body={loadError} action={<button className="btn-secondary" onClick={() => setReload((n) => n + 1)}>Try again</button>} />
+            ) : loading ? (
+              <div className="rounded-2xl border border-line-soft p-8 text-center text-sm text-ink-muted" role="status">Loading documents…</div>
+            ) : rows.length === 0 ? (
               <EmptyState icon={<Search size={22} />} title="No documents match" body="Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead." action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
             ) : view === 'list' ? (
               <div className="overflow-x-auto rounded-2xl border border-line-soft">
@@ -222,7 +279,7 @@ export default function Documents() {
                           </td>
                           <td className="px-4 py-3 text-ink-2">{d.type}</td>
                           <td className="px-4 py-3"><span className="flex items-center gap-2 text-ink-2"><SourceIcon id={d.source} size={26} /> {SOURCE_LABEL[d.source]}</span></td>
-                          <td className="whitespace-nowrap px-4 py-3 text-ink-2">{formatDate(d.indexed)}</td>
+                          <td className="whitespace-nowrap px-4 py-3 text-ink-2">{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</td>
                           <td className="px-4 py-3"><StatusBadge status={d.status} /></td>
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
@@ -253,7 +310,7 @@ export default function Documents() {
                         </div>
                         <div className="mt-auto flex items-center justify-between border-t border-line-soft pt-3 text-xs text-ink-muted">
                           <span className="flex items-center gap-1.5"><SourceIcon id={d.source} size={22} /> {SOURCE_LABEL[d.source]}</span>
-                          <span>{formatDate(d.indexed)}</span>
+                          <span>{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</span>
                         </div>
                       </motion.button>
                     ))}
@@ -265,7 +322,7 @@ export default function Documents() {
         </Card>
       </div>
 
-      <p className="text-xs text-ink-muted">Sample documents for this demo. Uploads stay in your browser and are not sent anywhere.</p>
+      <p className="text-xs text-ink-muted">Documents and folders are loaded from your workspace database. Uploads and archive changes are browser-only demos and are not saved to the server.</p>
 
       {/* Preview drawer */}
       <AnimatePresence>
@@ -308,7 +365,7 @@ export default function Documents() {
                   <dt className="text-ink-muted">Data source</dt><dd className="flex items-center gap-2"><SourceIcon id={preview.source} size={22} /> {SOURCE_LABEL[preview.source]}</dd>
                   <dt className="text-ink-muted">Folder</dt><dd>{preview.folder}</dd>
                   <dt className="text-ink-muted">Author</dt><dd>{preview.author}</dd>
-                  <dt className="text-ink-muted">Date indexed</dt><dd>{formatDate(preview.indexed)}</dd>
+                  <dt className="text-ink-muted">Date indexed</dt><dd>{preview.status === 'Indexed' && preview.indexed ? formatDate(preview.indexed) : 'Not indexed'}</dd>
                   <dt className="text-ink-muted">Pages · Chunks</dt><dd>{preview.pages || '—'} · {preview.chunks || '—'}</dd>
                   <dt className="text-ink-muted">Size</dt><dd>{preview.size}</dd>
                 </motion.dl>
