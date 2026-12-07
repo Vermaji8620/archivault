@@ -12,6 +12,8 @@ Node.js + Express API with MongoDB persistence through Mongoose. The API and see
 
 The API listens on `http://localhost:4000` by default. `GET /api/health/live` checks process liveness without touching MongoDB. `GET /api/health` checks the database connection. Seed-backed GET endpoints include documents, ingestion, sources, source labels, folders, collections, answers, recent searches, dashboard summary, team, permissions, activity, notifications, workspace, profile, case study, settings, reference config, and analytics under `/api/`.
 
+Documents, sources, and ingestion records now have dedicated Mongoose schemas with validation and query indexes. Their list routes accept status filters, and each has a detail route (`/api/documents/:id`, `/api/sources/:id`, `/api/ingestion/:key`). The other reference datasets continue to use the generic seed-record model. Re-run `npm run seed` after this update to upsert those three datasets into their structured record shape; it is still an upsert and does not clear collections. Authentication, user accounts, file upload, and a live indexing worker remain future work.
+
 ## Seed snapshots
 
 `seed-data/` contains separate JSON snapshots for all sample data read from the supplied data module and page-level examples: documents, ingestion state, sources and labels, folders, collections, search answers/citations/history, analytics and dashboard figures, team members and permissions, activity, notifications, workspace/profile/settings, case-study facts, and reference UI options. All records are illustrative sample/reference data, not imported customer documents. The sample profile contains no credentials, and no authentication or access-control implementation is included yet.

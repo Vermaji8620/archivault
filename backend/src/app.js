@@ -32,9 +32,6 @@ app.get(['/api/health', '/api'], async (_req, res, next) => {
 });
 
 const endpointCollections = [
-  ['/api/documents', COLLECTIONS.documents],
-  ['/api/ingestion', COLLECTIONS.ingestionRecords],
-  ['/api/sources', COLLECTIONS.sources],
   ['/api/source-labels', COLLECTIONS.sourceLabels],
   ['/api/folders', COLLECTIONS.folders],
   ['/api/collections', COLLECTIONS.documentCollections],
@@ -52,6 +49,57 @@ const endpointCollections = [
   ['/api/settings', COLLECTIONS.settings],
   ['/api/analytics', COLLECTIONS.analytics],
 ];
+
+const structuredEndpoints = [
+  { route: '/api/documents', collection: COLLECTIONS.documents, idField: 'id', filters: ['status', 'source'] },
+  { route: '/api/sources', collection: COLLECTIONS.sources, idField: 'id', filters: ['status'] },
+  { route: '/api/ingestion', collection: COLLECTIONS.ingestionRecords, idField: 'key', filters: ['status', 'sourceId', 'documentId'], keepKey: true },
+];
+
+function publicStructuredRecord(record, keepKey = false) {
+  const data = { ...record };
+  delete data._id;
+  delete data.__v;
+  delete data.createdAt;
+  delete data.payload;
+  delete data.auth;
+  if (!keepKey) {
+    delete data.key;
+    delete data.updatedAt;
+  }
+  return data;
+}
+
+for (const { route, collection, idField, filters, keepKey = false } of structuredEndpoints) {
+  app.get(route, async (req, res, next) => {
+    try {
+      await connectDatabase();
+      const Model = modelFor(collection);
+      const criteria = Object.fromEntries(filters
+        .filter((field) => typeof req.query[field] === 'string' && req.query[field].length > 0)
+        .map((field) => [field, req.query[field]]));
+      const [records, count] = await Promise.all([
+        Model.find(criteria).sort({ key: 1 }).lean(),
+        Model.countDocuments(criteria),
+      ]);
+      res.json({ data: records.map((record) => publicStructuredRecord(record, keepKey)), count });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get(`${route}/:${idField}`, async (req, res, next) => {
+    try {
+      await connectDatabase();
+      const Model = modelFor(collection);
+      const record = await Model.findOne({ [idField === 'id' ? 'key' : idField]: req.params[idField] }).lean();
+      if (!record) return res.status(404).json({ error: 'Record not found' });
+      res.json({ data: publicStructuredRecord(record, keepKey) });
+    } catch (error) {
+      next(error);
+    }
+  });
+}
 
 for (const [route, collection] of endpointCollections) {
   app.get(route, async (_req, res, next) => {
