@@ -3,11 +3,14 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import { motion } from 'framer-motion'
 import { BookOpen, Mail, MessageCircle } from 'lucide-react'
-import { Modal } from '@/components/ui'
+import { Modal, useToast } from '@/components/ui'
+import { apiRequest } from '@/lib/api'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Topbar } from '@/components/layout/Topbar'
 import type { RouteId } from '@/lib/router'
+import { pageVariants } from '@/lib/motion'
 
 const navIds: RouteId[] = ['overview', 'search', 'documents', 'sources', 'analytics', 'team', 'settings']
 
@@ -24,6 +27,7 @@ function readCollapsed() {
 export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
+  const pushToast = useToast()
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -36,15 +40,33 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   useEffect(() => { window.scrollTo({ top: 0 }) }, [pathname])
 
   const globalSearch = (query: string) => router.push(`/search?q=${encodeURIComponent(query)}`)
+  const signOut = async () => {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' })
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Could not sign out. Please try again.')
+      return
+    }
+    router.replace('/login')
+    router.refresh()
+  }
 
   return (
     <>
       <div className="flex min-h-screen bg-canvas">
         <Sidebar route={route} collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} onHelp={() => setHelpOpen(true)} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar route={route} onMenu={() => setMobileOpen(true)} onSearch={globalSearch} onHelp={() => setHelpOpen(true)} onSignOut={() => router.push('/login')} />
+          <Topbar route={route} onMenu={() => setMobileOpen(true)} onSearch={globalSearch} onHelp={() => setHelpOpen(true)} onSignOut={signOut} />
           <main className="bg-atmosphere flex-1">
-            <div className="mx-auto w-full max-w-[1480px] px-4 pb-16 pt-6 sm:px-6 lg:px-10 lg:pt-8">{children}</div>
+            <motion.div
+              key={pathname}
+              variants={pageVariants}
+              initial="initial"
+              animate="enter"
+              className="mx-auto w-full max-w-[1480px] px-4 pb-16 pt-6 sm:px-6 lg:px-10 lg:pt-8"
+            >
+              {children}
+            </motion.div>
           </main>
         </div>
       </div>

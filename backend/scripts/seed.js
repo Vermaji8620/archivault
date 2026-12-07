@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectDatabase, closeDatabase } from '../src/config/database.js';
-import { modelFor } from '../src/models/SeedRecord.js';
+import { isStructuredCollection, modelFor } from '../src/models/SeedRecord.js';
 import { COLLECTIONS } from '../src/models/collections.js';
 
 const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../seed-data');
@@ -26,13 +26,19 @@ async function seed() {
     if (!Array.isArray(values)) throw new Error(`${fileName} must contain a JSON array`);
     const Model = modelFor(collection);
     if (values.length) {
-      const operations = values.map((payload, index) => ({
-        updateOne: {
-          filter: { key: recordKey(payload, index, key) },
-          update: { $set: { payload } },
-          upsert: true,
-        },
-      }));
+      const structured = isStructuredCollection(collection);
+      const operations = values.map((record, index) => {
+        const stableKey = recordKey(record, index, key);
+        return {
+          updateOne: {
+            filter: { key: stableKey },
+            update: structured
+              ? { $set: { ...record, key: stableKey }, $unset: { payload: '' } }
+              : { $set: { payload: record } },
+            upsert: true,
+          },
+        };
+      });
       await Model.bulkWrite(operations, { ordered: true });
     }
     console.log(`${fileName}: ${values.length} records -> ${collection}`);
