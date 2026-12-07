@@ -9,7 +9,7 @@ import { CASE_STUDY, USER } from '../../lib/data'
 import { ease } from '../../lib/motion'
 import { useTheme } from '../../lib/theme'
 
-type View = 'signin' | 'reset' | 'reset-sent'
+type View = 'signin' | 'reset'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -76,7 +76,13 @@ function Field({ id, label, icon, error, children, right }: { id: string; label:
   )
 }
 
-export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => void }) {
+interface LoginCredentials {
+  email: string
+  password: string
+  remember: boolean
+}
+
+export default function Login({ onSignIn }: { onSignIn: (credentials: LoginCredentials) => Promise<void> }) {
   const { theme, toggle } = useTheme()
   const [view, setView] = useState<View>('signin')
   const [email, setEmail] = useState(USER.email)
@@ -84,32 +90,29 @@ export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => v
   const [show, setShow] = useState(false)
   const [remember, setRemember] = useState(true)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
-  const [busy, setBusy] = useState<null | 'password' | 'microsoft' | 'google'>(null)
+  const [busy, setBusy] = useState<null | 'password'>(null)
   const [done, setDone] = useState(false)
-  const [resetEmail, setResetEmail] = useState('')
+  const [authError, setAuthError] = useState('')
 
-  const finish = (method: 'password' | 'microsoft' | 'google') => {
-    setBusy(method)
-    setTimeout(() => {
+  const finish = async () => {
+    setBusy('password')
+    setAuthError('')
+    try {
+      await onSignIn({ email: email.trim(), password, remember })
       setDone(true)
-      setTimeout(() => onSignIn(remember), 550)
-    }, 1000)
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Sign-in failed. Please try again.')
+      setBusy(null)
+    }
   }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const next: typeof errors = {}
     if (!EMAIL_RE.test(email.trim())) next.email = 'Enter a valid work email.'
-    if (password.length < 6) next.password = 'Password must be at least 6 characters.'
+    if (password.length === 0) next.password = 'Enter your password.'
     setErrors(next)
-    if (Object.keys(next).length === 0) finish('password')
-  }
-
-  const sendReset = (e: FormEvent) => {
-    e.preventDefault()
-    if (!EMAIL_RE.test(resetEmail.trim())) return setErrors({ email: 'Enter a valid work email.' })
-    setErrors({})
-    setView('reset-sent')
+    if (Object.keys(next).length === 0) void finish()
   }
 
   return (
@@ -152,11 +155,12 @@ export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => v
 
                 <div className="mt-8 flex flex-col gap-3">
                   {([['microsoft', 'Microsoft', Building2], ['google', 'Google', Mail]] as const).map(([id, name, Icon]) => (
-                    <motion.button key={id} type="button" whileTap={{ scale: 0.98 }} onClick={() => finish(id)} disabled={!!busy} className="btn-secondary w-full whitespace-nowrap">
-                      {busy === id ? <Loader2 size={16} className="animate-spin" /> : <Icon size={16} />} Continue with {name}
+                    <motion.button key={id} type="button" whileTap={{ scale: 0.98 }} onClick={() => setAuthError(`${name} sign-in is not configured. Sign in with your workspace email and password.`)} disabled={!!busy} className="btn-secondary w-full whitespace-nowrap">
+                      <Icon size={16} /> Continue with {name}
                     </motion.button>
                   ))}
                 </div>
+                {authError && <p className="mt-3 rounded-xl bg-warn-50 px-3.5 py-3 text-[13px] text-warn" role="alert">{authError}</p>}
 
                 <div className="my-7 flex items-center gap-3 text-[12px] text-ink-muted">
                   <span className="h-px flex-1 bg-line" /> or sign in with email <span className="h-px flex-1 bg-line" />
@@ -181,7 +185,7 @@ export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => v
                     label="Password"
                     icon={<Lock size={16} />}
                     error={errors.password}
-                    right={<button type="button" onClick={() => { setResetEmail(email); setErrors({}); setView('reset') }} className="text-[13px] font-medium text-brand-600 hover:underline">Forgot password?</button>}
+                    right={<button type="button" onClick={() => { setErrors({}); setAuthError(''); setView('reset') }} className="text-[13px] font-medium text-brand-600 hover:underline">Forgot password?</button>}
                   >
                     <input
                       id="login-password"
@@ -192,7 +196,7 @@ export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => v
                       aria-invalid={!!errors.password}
                       aria-describedby={errors.password ? 'login-password-err' : undefined}
                       className={cx('input pl-11 pr-12', errors.password && '!border-warn/60')}
-                      placeholder="At least 6 characters"
+                      placeholder="Enter your password"
                     />
                     <button type="button" onClick={() => setShow((v) => !v)} className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-ink-muted hover:bg-brand-50 hover:text-brand-600" aria-label={show ? 'Hide password' : 'Show password'}>
                       {show ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -214,7 +218,7 @@ export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => v
                 </form>
 
                 <p className="mt-6 rounded-2xl bg-brand-50/70 p-3.5 text-[12.5px] leading-relaxed text-ink-2">
-                  Demo sign-in: any valid email with a password of 6+ characters works. Nothing is sent to a server.
+                  Sign-in uses an account provisioned by your ArchiVault workspace administrator.
                 </p>
               </motion.div>
             )}
@@ -223,29 +227,13 @@ export default function Login({ onSignIn }: { onSignIn: (remember: boolean) => v
               <motion.div key="reset" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0, transition: { duration: 0.35, ease } }} exit={{ opacity: 0, x: -12, transition: { duration: 0.15 } }}>
                 <button onClick={() => { setErrors({}); setView('signin') }} className="mb-6 inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-muted hover:text-ink"><ArrowLeft size={15} /> Back to sign in</button>
                 <h2 className="text-[28px] font-semibold tracking-tightest">Reset your password</h2>
-                <p className="mt-2 text-[15px] text-ink-3">Enter your work email and we'll send you a reset link.</p>
-                <form onSubmit={sendReset} noValidate className="mt-8 flex flex-col gap-4">
-                  <Field id="reset-email" label="Work email" icon={<Mail size={16} />} error={errors.email}>
-                    <input id="reset-email" type="email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} aria-invalid={!!errors.email} className="input pl-11" placeholder="name@firm.com" autoFocus />
-                  </Field>
-                  <motion.button whileTap={{ scale: 0.98 }} type="submit" className="btn-primary w-full !min-h-[48px]">Send reset link</motion.button>
-                </form>
-              </motion.div>
-            )}
-
-            {view === 'reset-sent' && (
-              <motion.div key="sent" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1, transition: { duration: 0.35, ease } }} exit={{ opacity: 0 }} className="text-center">
-                <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 18, delay: 0.1 }} className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-ok-50 text-ok">
-                  <CheckCircle2 size={30} />
-                </motion.span>
-                <h2 className="mt-6 text-[26px] font-semibold tracking-tightest">Check your inbox</h2>
-                <p className="mt-2 text-[15px] leading-relaxed text-ink-3">In the live product a reset link would go to <strong className="text-ink">{resetEmail}</strong>. This demo doesn't send email.</p>
+                <p className="mt-2 text-[15px] text-ink-3">Password resets are not enabled yet. Contact your workspace administrator.</p>
                 <button onClick={() => setView('signin')} className="btn-secondary mt-8 w-full">Back to sign in</button>
               </motion.div>
             )}
           </AnimatePresence>
 
-          <p className="mt-10 text-center text-[12px] text-ink-muted">Protected by single sign-on and multi-factor authentication in your workspace settings.</p>
+          <p className="mt-10 text-center text-[12px] text-ink-muted">Accounts are managed by your ArchiVault workspace administrator.</p>
         </div>
       </main>
     </div>

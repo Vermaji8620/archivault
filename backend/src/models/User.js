@@ -1,0 +1,28 @@
+import mongoose from 'mongoose';
+
+export const USER_ROLES = ['admin', 'reviewer', 'member'];
+
+const userSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, minlength: 2, maxlength: 120 },
+  email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254, unique: true },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: USER_ROLES, default: 'reviewer', index: true },
+  isActive: { type: Boolean, default: true, index: true },
+  lastLoginAt: { type: Date, default: null },
+}, {
+  collection: 'users',
+  timestamps: true,
+  versionKey: false,
+});
+
+export const User = mongoose.models.ArchiVaultUser
+  || mongoose.model('ArchiVaultUser', userSchema, 'users');
+
+export function toPublicUser(user) {
+  return {
+    id: String(user._id ?? user.id),
+    name: user.name,
+    email: user.email,
+    role: user.role,
+  };
+}

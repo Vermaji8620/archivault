@@ -16,23 +16,23 @@ cd backend
 npm install
 ```
 
-Set `MONGODB_URI` in `backend/.env.local` (or copy `.env.example` to `.env.local`). The checked-in example uses a local MongoDB URI. Start the API with:
+Set `MONGODB_URI` in `backend/.env.local` (or copy `.env.example` to `.env.local`). Keep database credentials server-side. Start the API with:
 
 ```powershell
 npm run dev
 ```
 
-The API runs at `http://localhost:4000`. Check process liveness at `/api/health/live` and Mongo connectivity at `/api/health`.
+The API runs at `http://localhost:4000`. Check process liveness at `/api/health/live` and Mongo connectivity at `/api/health`. Data routes require a provisioned user session; see `backend/README.md` to create the initial account.
 
-### 2. Seed data (run only when ready)
+### 2. Seed data (completed)
 
-The data snapshots are in `backend/seed-data/`, split by type. They include all sample data and page-level datasets collected from the supplied reference, including static display data, chart samples, app defaults, and dynamic-style records. To write the snapshots to MongoDB, run this yourself from `backend` after setting `MONGODB_URI`:
+The data snapshots are in `backend/seed-data/`, split by type. The seed command has been run successfully: 74 records across 19 collections. To update them after changing the snapshots, run this from `backend`:
 
 ```powershell
 npm run seed
 ```
 
-The command upserts records by stable keys and does not clear collections. It is never run as part of install, server startup, or deployment. **No database commands or seed operations have been run during this setup.**
+The command upserts records by stable keys and does not clear collections. It is never run as part of install, server startup, or deployment.
 
 ### 3. Next.js client
 
@@ -44,7 +44,7 @@ npm install
 npm run dev
 ```
 
-The client runs at `http://localhost:3000`. Its `.env.local` points to `http://localhost:4000/api`. Converted screens use file-based routes under `client/app/` and keep the original sample data and interactions. Backend data fetching and real authentication are not wired into the screens yet.
+The client runs at `http://localhost:3000`. Its `.env.local` points to `http://localhost:4000/api`. Converted screens use file-based routes under `client/app/`; sign-in uses the backend session endpoint and dashboard access is gated by the session cookie. Screens still use local sample data and are not yet wired to fetch the stored datasets.
 
 ## Vercel projects
 
@@ -57,4 +57,4 @@ Do not commit `.env.local` or production credentials. `.env.example` files docum
 
 ## Reference material
 
-The case study and supplied Vite/React demo are stored in `demo/` for local analysis. Their data is copied into versionable seed snapshots in `backend/seed-data/`. The sample data is illustrative; live SharePoint, Google Drive, network shares, authentication, and protected routes have not been configured yet.
+The case study and supplied Vite/React demo are stored in `demo/` for local analysis. Their data is copied into versionable seed snapshots in `backend/seed-data/`. The sample data is illustrative; live SharePoint, Google Drive, and network share connections are not configured yet. User accounts are provisioned through the backend, and public registration is disabled.
