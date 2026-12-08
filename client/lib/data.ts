@@ -45,6 +45,7 @@ export interface Doc {
   author: string
   tags: ('recent' | 'shared' | 'archived')[]
   excerpt: string
+  hasStoredFile?: boolean
 }
 
 export const FOLDERS = ['Engagements', 'Research', 'Legal Advisory', 'Firm Reviews', 'Proposals'] as const

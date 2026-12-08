@@ -21,6 +21,10 @@ const documentSchema = new mongoose.Schema({
   author: { type: String, default: null },
   tags: { type: [String], default: [] },
   excerpt: { type: String, default: null },
+  originalName: { type: String, default: null, trim: true },
+  mimeType: { type: String, default: null, trim: true },
+  fileId: { type: String, default: null, trim: true },
+  contentHash: { type: String, default: null, trim: true },
   // Extracted text is private and available only to trusted indexing/search code.
   content: { type: String, select: false, default: undefined },
   contentChunks: { type: [String], select: false, default: undefined },
@@ -35,6 +39,10 @@ const documentSchema = new mongoose.Schema({
 documentSchema.index({ workspaceId: 1, key: 1 }, { unique: true });
 documentSchema.index({ workspaceId: 1, id: 1 }, { unique: true });
 documentSchema.index({ workspaceId: 1, source: 1, status: 1 });
+documentSchema.index({ workspaceId: 1, contentHash: 1 }, {
+  unique: true,
+  partialFilterExpression: { contentHash: { $type: 'string' } },
+});
 
 export const Document = mongoose.models.ArchiVaultDocument
   || mongoose.model('ArchiVaultDocument', documentSchema, COLLECTIONS.documents);

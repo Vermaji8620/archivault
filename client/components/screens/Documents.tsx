@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronsUpDown, Eye, Folder, FolderOpen, LayoutGrid, List, Search, Sparkles, Upload, UploadCloud, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronsUpDown, Eye, Folder, FolderOpen, LayoutGrid, List, RefreshCw, Search, Sparkles, Upload, UploadCloud, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segmented, SourceIcon, StatusBadge, cx, useToast } from '../ui'
@@ -28,7 +28,8 @@ type ApiDocument = Omit<Doc, 'indexed' | 'size' | 'pages' | 'chunks' | 'author' 
 type IngestionResponse = {
   data: {
     document: ApiDocument
-    ingestion: { status: Doc['status']; error?: string | null }
+    ingestion: { status: Doc['status']; error?: string | null } | null
+    duplicate?: boolean
   }
 }
 
@@ -73,6 +74,8 @@ export default function Documents() {
   const [sources, setSources] = useState<ApiSource[]>([])
   const [archiveBusyIds, setArchiveBusyIds] = useState<Set<string>>(() => new Set())
   const archiveBusyIdsRef = useRef(new Set<string>())
+  const [retryBusyIds, setRetryBusyIds] = useState<Set<string>>(() => new Set())
+  const retryBusyIdsRef = useRef(new Set<string>())
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
@@ -175,36 +178,58 @@ export default function Documents() {
     }
   }
 
+  const retryDocument = async (d: Doc) => {
+    if (retryBusyIdsRef.current.has(d.id)) return
+    retryBusyIdsRef.current.add(d.id)
+    setRetryBusyIds(new Set(retryBusyIdsRef.current))
+    try {
+      const result = await apiRequest<{ data: { document: ApiDocument } }>(`/api/documents/${encodeURIComponent(d.id)}/retry`, { method: 'POST' })
+      const updated = normalizeDocument(result.data.document)
+      setDocs((all) => all.map((document) => document.id === d.id ? updated : document))
+      setPreview((current) => current?.id === d.id ? updated : current)
+      toast(updated.status === 'Indexed' ? `Indexed “${d.name}”` : `Retry failed for “${d.name}”`)
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'The document could not be retried.')
+    } finally {
+      retryBusyIdsRef.current.delete(d.id)
+      setRetryBusyIds(new Set(retryBusyIdsRef.current))
+    }
+  }
+
   const addFiles = async (files: FileList | null) => {
     if (!files?.length) return
     const list = Array.from(files).slice(0, 8)
     const items = list.map((f, i) => ({ id: `upload-${Date.now()}-${i}`, name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB', progress: 8, status: 'Uploading' as const }))
     setUploads((u) => [...items, ...u])
-    await Promise.all(list.map(async (file, index) => {
+    for (const [index, file] of list.entries()) {
       const item = items[index]
       const updateUpload = (patch: Partial<Upload>) => setUploads((current) => current.map((upload) => upload.id === item.id ? { ...upload, ...patch } : upload))
       try {
         const fileType = extType(file.name)
         if (!fileType) throw new Error('Choose a TXT, PDF, DOCX, PPTX or XLSX file.')
-        const content = fileType === 'TXT' && file.size <= 128 * 1024 ? await file.text() : null
+        if (file.size > 100 * 1024 * 1024) throw new Error('Files must be 100 MB or smaller.')
         updateUpload({ progress: 55 })
-
+        const form = new FormData()
+        form.append('file', file)
+        form.append('folder', folder ?? 'Engagements')
+        form.append('idempotencyKey', crypto.randomUUID())
         const result = await apiRequest<IngestionResponse>('/api/ingestion', {
           method: 'POST',
-          body: JSON.stringify({ name: file.name, type: fileType, folder: folder ?? 'Engagements', sizeBytes: file.size, content }),
+          body: form,
         })
         const saved = normalizeDocument(result.data.document)
-        const failed = result.data.ingestion.status === 'Failed'
+        const failed = saved.status === 'Failed'
         setDocs((current) => [saved, ...current.filter((document) => document.id !== saved.id)])
+        if (result.data.duplicate) toast(`“${file.name}” was already uploaded in this workspace.`)
         updateUpload({
           progress: 100,
           status: failed ? 'Failed' : 'Indexed',
-          error: failed ? result.data.ingestion.error || saved.excerpt || 'The document could not be indexed.' : undefined,
+          error: failed ? result.data.ingestion?.error || saved.excerpt || 'The document could not be indexed.' : undefined,
         })
       } catch (error) {
         updateUpload({ progress: 100, status: 'Failed', error: error instanceof Error ? error.message : 'The document could not be saved.' })
       }
-    }))
+    }
     await loadData()
   }
 
@@ -351,6 +376,7 @@ export default function Documents() {
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
                             <Link className="icon-btn" href="/search" aria-label={`Ask about ${d.name}`}><Sparkles size={16} /></Link>
+                            {d.status === 'Failed' && d.hasStoredFile && <button className="icon-btn" disabled={retryBusyIds.has(d.id)} onClick={() => void retryDocument(d)} aria-label={`Retry ${d.name}`} title="Retry upload"><RefreshCw size={16} /></button>}
                             <button className="icon-btn" disabled={archiveBusyIds.has(d.id)} onClick={() => void toggleArchive(d)} aria-label={d.tags.includes('archived') ? `Restore ${d.name}` : `Archive ${d.name}`}>
                               {d.tags.includes('archived') ? <ArchiveRestore size={16} /> : <Archive size={16} />}
                             </button>
@@ -389,7 +415,7 @@ export default function Documents() {
         </Card>
       </div>
 
-      <p className="text-xs text-ink-muted">Documents, upload statuses, and archive changes are saved in the workspace database. Text files are indexed in this sample workflow; PDF and Office extractors are not configured.</p>
+          <p className="text-xs text-ink-muted">Original uploads, extracted text, indexing status and archive changes are stored in this workspace. PDF and Office files are processed for searchable text; scanned image-only files need OCR.</p>
 
       {/* Preview drawer */}
       <AnimatePresence>
@@ -438,6 +464,7 @@ export default function Documents() {
                 </motion.dl>
                 <motion.div variants={fadeUp} className="flex flex-wrap gap-3">
                   <Link href="/search" className="btn-primary flex-1 whitespace-nowrap"><Sparkles size={16} /> Ask AI</Link>
+                  {preview.status === 'Failed' && preview.hasStoredFile && <button className="btn-secondary flex-1 whitespace-nowrap" disabled={retryBusyIds.has(preview.id)} onClick={() => void retryDocument(preview)}><RefreshCw size={16} /> Retry</button>}
                   <button className="btn-secondary flex-1 whitespace-nowrap" disabled={archiveBusyIds.has(preview.id)} onClick={() => void toggleArchive(preview)}>{preview.tags.includes('archived') ? <><ArchiveRestore size={16} /> Restore</> : <><Archive size={16} /> Archive</>}</button>
                 </motion.div>
               </motion.div>
@@ -456,7 +483,7 @@ export default function Documents() {
         >
           <motion.span animate={{ y: drag ? -4 : 0, scale: drag ? 1.08 : 1 }} className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface text-brand shadow-card"><UploadCloud size={26} /></motion.span>
           <p className="text-[15px] font-semibold">Drag files here, or browse</p>
-          <p className="text-[13px] text-ink-muted">Plain text files up to 128 KB are stored and indexed. PDF, DOCX, PPTX and XLSX attempts are recorded as failed; their file bytes are not stored until extractors are added.</p>
+          <p className="text-[13px] text-ink-muted">Upload TXT files up to 128 KB, or PDF, DOCX, PPTX and XLSX files up to 100 MB. Original files are stored for retry; scanned image-only files are not indexed because OCR is not configured.</p>
           <button className="btn-primary mt-1" onClick={() => fileRef.current?.click()}>Browse files</button>
           <input ref={fileRef} type="file" multiple accept=".txt,.pdf,.docx,.pptx,.xlsx" className="sr-only" onChange={(e) => { void addFiles(e.target.files); e.target.value = '' }} />
         </div>

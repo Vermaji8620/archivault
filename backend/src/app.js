@@ -1,8 +1,10 @@
 import './config/env.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import mongoose from 'mongoose';
+import multer from 'multer';
+import { OfficeParser } from 'officeparser';
 import { connectDatabase } from './config/database.js';
 import authRouter from './routes/auth.js';
 import { requireAuth, requireTrustedMutationOrigin } from './middleware/requireAuth.js';
@@ -13,6 +15,10 @@ import { modelFor } from './models/SeedRecord.js';
 
 const app = express();
 const MAX_INGESTION_TEXT_BYTES = 128 * 1024;
+const MAX_INDEXED_TEXT_BYTES = 5 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 3 } });
+const retryingDocuments = new Set();
 const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:3000')
   .split(',').map((origin) => origin.trim()).filter(Boolean);
 
@@ -83,6 +89,10 @@ function publicStructuredRecord(record, keepKey = false) {
   delete data.auth;
   delete data.content;
   delete data.contentChunks;
+  if (Object.hasOwn(data, 'fileId')) data.hasStoredFile = Boolean(data.fileId);
+  delete data.fileId;
+  delete data.contentHash;
+  delete data.idempotencyKey;
   if (!keepKey) {
     delete data.key;
     delete data.updatedAt;
@@ -108,8 +118,116 @@ function splitContentIntoChunks(content) {
 }
 
 function formatFileSize(bytes) {
+  if (bytes < 1_000) return `${bytes} B`;
   if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1_000))} KB`;
+}
+
+function fileBucket() {
+  return new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'archivault_files' });
+}
+
+function recordStatus(ingestion, status, error = null) {
+  const changedAt = new Date();
+  ingestion.status = status;
+  ingestion.error = error;
+  ingestion.updatedAt = changedAt.toISOString();
+  ingestion.statusHistory.push({ status, changedAt, error });
+}
+
+async function storeFile(buffer, filename, metadata) {
+  const bucket = fileBucket();
+  const stream = bucket.openUploadStream(filename, { metadata });
+  await new Promise((resolve, reject) => {
+    stream.once('error', reject);
+    stream.once('finish', resolve);
+    stream.end(buffer);
+  });
+  return stream.id.toString();
+}
+
+async function readStoredFile(fileId) {
+  const bucket = fileBucket();
+  const chunks = [];
+  await new Promise((resolve, reject) => {
+    const stream = bucket.openDownloadStream(new mongoose.Types.ObjectId(fileId));
+    stream.on('data', (chunk) => chunks.push(chunk));
+    stream.once('error', reject);
+    stream.once('end', resolve);
+  });
+  return Buffer.concat(chunks);
+}
+
+async function extractText(buffer, type) {
+  if (type === 'TXT') {
+    if (buffer.length > MAX_INGESTION_TEXT_BYTES) throw new Error('Text files must be 128 KB or smaller.');
+    if (buffer.includes(0)) throw new Error('The TXT file contains binary data and cannot be indexed as text.');
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/\r\n?/g, '\n').trim();
+  }
+  if (type === 'PDF' && buffer.subarray(0, 5).toString() !== '%PDF-') throw new Error('The file contents do not match a PDF.');
+  if (['DOCX', 'PPTX', 'XLSX'].includes(type) && buffer.subarray(0, 2).toString() !== 'PK') throw new Error('The file contents do not match a valid Office document.');
+  const ast = await OfficeParser.parseOffice(buffer, {
+    extractAttachments: false,
+    includeRawContent: false,
+    decompressionLimits: {
+      maxUncompressedBytes: 256 * 1024 * 1024,
+      maxZipEntries: 10_000,
+      maxTableCells: 500_000,
+      maxXmlElements: 1_000_000,
+    },
+    pdfParserConfig: {
+      separateProcess: true,
+      processMemoryMb: 512,
+      maxTimeMs: 5_000,
+      maxTextItems: 500_000,
+      maxOperators: 1_000_000,
+    },
+  });
+  const detected = String(ast.type || '').toUpperCase();
+  if (detected !== type) throw new Error(`The file could not be read as ${type}.`);
+  const partialWarnings = (ast.warnings || []).filter((warning) => [
+    'PDF_CONTENT_LIMIT_EXCEEDED', 'TABLE_CELL_LIMIT_EXCEEDED', 'CONTENT_PART_NOT_READ',
+    'ALT_CHUNK_NOT_READ', 'REPEATED_CONTENT_LIMIT_EXCEEDED',
+  ].includes(String(warning.code)));
+  if (partialWarnings.length) throw new Error(`The file exceeded a safe extraction limit: ${partialWarnings[0].message}`);
+  const renderedText = await ast.to('text');
+  const text = String(renderedText.value || '').replace(/\r\n?/g, '\n').trim();
+  if (!text) throw new Error('No readable text was found. Scanned or image-only files need OCR before they can be indexed.');
+  if (Buffer.byteLength(text, 'utf8') > MAX_INDEXED_TEXT_BYTES) throw new Error('The extracted text exceeds the 5 MB indexing limit.');
+  return text;
+}
+
+async function processIngestion(document, ingestion, buffer) {
+  recordStatus(ingestion, 'Processing');
+  document.status = 'Processing';
+  document.excerpt = 'Extracting text and preparing searchable passages.';
+  await Promise.all([document.save(), ingestion.save()]);
+  try {
+    const content = await extractText(buffer, document.type);
+    if (!content) throw new Error('The file contains no readable text.');
+    const contentChunks = splitContentIntoChunks(content);
+    if (!contentChunks.length) throw new Error('No searchable text passages could be created.');
+    document.status = 'Indexed';
+    document.indexed = new Date().toISOString().slice(0, 10);
+    document.pages = null;
+    document.chunks = contentChunks.length;
+    document.excerpt = content.slice(0, 500);
+    document.content = content;
+    document.contentChunks = contentChunks;
+    ingestion.pages = null;
+    ingestion.chunks = contentChunks.length;
+    recordStatus(ingestion, 'Indexed');
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.slice(0, 500) : 'The file could not be extracted.';
+    document.status = 'Failed';
+    document.excerpt = reason;
+    document.content = undefined;
+    document.contentChunks = undefined;
+    ingestion.pages = null;
+    ingestion.chunks = 0;
+    recordStatus(ingestion, 'Failed', reason);
+  }
+  await Promise.all([document.save(), ingestion.save()]);
 }
 
 for (const { route, collection, idField, filters, keepKey = false } of structuredEndpoints) {
@@ -175,130 +293,108 @@ app.get('/api/workspace', async (req, res, next) => {
   }
 });
 
-// Uploads are stored in the workspace database. Plain text is indexed in this
-// sample workflow; other recognized formats are saved as failed jobs until an
-// extractor is configured for them.
-app.post('/api/ingestion', async (req, res, next) => {
-  let document;
-  let ingestion;
+// Original uploads are stored in MongoDB GridFS before any text extraction.
+app.post('/api/ingestion', (req, res, next) => {
+  upload.single('file')(req, res, (error) => {
+    if (error) {
+      error.statusCode = error instanceof multer.MulterError ? 400 : error.statusCode;
+      return next(error);
+    }
+    return createIngestion(req, res, next);
+  });
+});
+
+async function createIngestion(req, res, next) {
+  let storedFileId;
   try {
     await connectDatabase();
-
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const originalName = typeof body.name === 'string' ? body.name.split(/[\\/]/).pop().trim() : '';
+    const file = req.file;
+    const originalName = file?.originalname?.split(/[\\/]/).pop()?.trim() || '';
     const name = originalName.replace(/\.[^.]+$/, '').trim();
-    const type = typeof body.type === 'string' ? body.type.toUpperCase() : '';
-    const folder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : 'Engagements';
-    const sizeBytes = Number(body.sizeBytes);
-    const content = typeof body.content === 'string' ? body.content : '';
-
+    const type = originalName.split('.').pop()?.toUpperCase() || '';
+    const folder = typeof req.body?.folder === 'string' && req.body.folder.trim() ? req.body.folder.trim() : 'Engagements';
+    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
+    if (!file) return res.status(400).json({ error: 'Choose a file to upload.' });
     if (!name || name.length > 180) return res.status(400).json({ error: 'A document name up to 180 characters is required.' });
     if (!DOCUMENT_TYPES.includes(type)) return res.status(400).json({ error: 'This file type is not supported.' });
     if (folder.length > 120) return res.status(400).json({ error: 'Folder names must be 120 characters or fewer.' });
-    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > 100 * 1024 * 1024) {
-      return res.status(400).json({ error: 'The document size is invalid or exceeds 100 MB.' });
+    if (idempotencyKey.length > 120) return res.status(400).json({ error: 'The upload request key is invalid.' });
+    if (type === 'TXT' && file.size > MAX_INGESTION_TEXT_BYTES) return res.status(400).json({ error: 'Text files must be 128 KB or smaller.' });
+
+    const workspaceId = req.user.workspaceId;
+    const contentHash = createHash('sha256').update(file.buffer).digest('hex');
+    if (idempotencyKey) {
+      const prior = await IngestionRecord.findOne({ workspaceId, idempotencyKey });
+      if (prior) {
+        if (prior.contentHash && prior.contentHash !== contentHash) return res.status(409).json({ error: 'This upload request key was already used for a different file.' });
+        const priorDocument = await Document.findOne({ workspaceId, key: prior.documentId });
+        if (priorDocument) return res.status(200).json({ data: { document: publicStructuredRecord(priorDocument.toObject()), ingestion: publicStructuredRecord(prior.toObject(), true), duplicate: true } });
+      }
     }
-    const textTooLarge = type === 'TXT'
-      && (sizeBytes > MAX_INGESTION_TEXT_BYTES || Buffer.byteLength(content, 'utf8') > MAX_INGESTION_TEXT_BYTES);
+    const duplicate = await Document.findOne({ workspaceId, contentHash });
+    if (duplicate) {
+      const prior = await IngestionRecord.findOne({ workspaceId, documentId: duplicate.id }).sort({ updatedAt: -1 });
+      return res.status(200).json({ data: { document: publicStructuredRecord(duplicate.toObject()), ingestion: prior ? publicStructuredRecord(prior.toObject(), true) : null, duplicate: true } });
+    }
 
     const id = `upload-${randomUUID()}`;
-    const now = new Date().toISOString();
-    const statusMessage = type !== 'TXT'
-      ? 'Only plain-text files can be extracted in this sample workflow; no file content was stored.'
-      : textTooLarge
-        ? 'Text files must be 128 KB or smaller for this sample workflow.'
-        : !content.trim()
-        ? 'The text file is empty, so it could not be indexed.'
-        : null;
-
-    document = await Document.create({
-      workspaceId: req.user.workspaceId,
-      key: id,
-      id,
-      name,
-      type,
-      source: 'upload',
-      folder,
-      indexed: null,
-      status: 'Queued',
-      size: formatFileSize(sizeBytes),
-      pages: 0,
-      chunks: 0,
-      author: req.user?.name || 'Workspace member',
-      tags: ['recent'],
-      excerpt: statusMessage || 'Waiting for text extraction.',
+    storedFileId = await storeFile(file.buffer, originalName, { workspaceId, contentHash, mimeType: file.mimetype, type });
+    const document = await Document.create({
+      workspaceId, key: id, id, name, type, source: 'upload', folder, indexed: null,
+      status: 'Queued', size: formatFileSize(file.size), pages: null, chunks: 0,
+      author: req.user?.name || 'Workspace member', tags: ['recent'], excerpt: 'Waiting for text extraction.',
+      originalName, mimeType: file.mimetype || null, fileId: storedFileId, contentHash,
     });
-
+    let ingestion;
     try {
+      const now = new Date();
       ingestion = await IngestionRecord.create({
-        workspaceId: req.user.workspaceId,
-        key: `ingest-${id}`,
-        documentId: id,
-        sourceId: 'upload',
-        status: 'Queued',
-        updatedAt: now,
-        pages: 0,
-        chunks: 0,
-        error: null,
+        workspaceId, key: `ingest-${id}`, documentId: id, sourceId: 'upload',
+        status: 'Queued', updatedAt: now.toISOString(), pages: null, chunks: 0,
+        attempt: 1, idempotencyKey: idempotencyKey || null, contentHash,
+        statusHistory: [{ status: 'Queued', changedAt: now, error: null }],
       });
     } catch (error) {
-      await Document.deleteOne({ key: id });
+      await Document.deleteOne({ workspaceId, key: id });
+      await fileBucket().delete(new mongoose.Types.ObjectId(storedFileId));
+      storedFileId = null;
       throw error;
     }
-
-    try {
-      document.status = 'Processing';
-      ingestion.status = 'Processing';
-      ingestion.updatedAt = new Date().toISOString();
-      await Promise.all([document.save(), ingestion.save()]);
-
-      if (statusMessage) {
-        document.status = 'Failed';
-        document.excerpt = statusMessage;
-        ingestion.status = 'Failed';
-        ingestion.error = statusMessage;
-        ingestion.updatedAt = new Date().toISOString();
-      } else {
-        const normalizedContent = content.replace(/\r\n?/g, '\n').trim();
-        const contentChunks = splitContentIntoChunks(normalizedContent);
-        document.status = 'Indexed';
-        document.indexed = new Date().toISOString().slice(0, 10);
-        document.pages = 1;
-        document.chunks = contentChunks.length;
-        document.excerpt = normalizedContent.slice(0, 500);
-        document.content = normalizedContent;
-        document.contentChunks = contentChunks;
-        ingestion.status = 'Indexed';
-        ingestion.pages = 1;
-        ingestion.chunks = contentChunks.length;
-        ingestion.error = null;
-        ingestion.updatedAt = new Date().toISOString();
-      }
-
-      await Promise.all([document.save(), ingestion.save()]);
-    } catch (error) {
-      const failure = 'Indexing could not be completed. Please retry this upload.';
-      document.status = 'Failed';
-      document.excerpt = failure;
-      document.content = undefined;
-      document.contentChunks = undefined;
-      ingestion.status = 'Failed';
-      ingestion.error = failure;
-      ingestion.updatedAt = new Date().toISOString();
-      try {
-        await Promise.all([document.save(), ingestion.save()]);
-      } catch {
-        return next(error);
-      }
+    await processIngestion(document, ingestion, file.buffer);
+    return res.status(201).json({ data: { document: publicStructuredRecord(document.toObject()), ingestion: publicStructuredRecord(ingestion.toObject(), true), duplicate: false } });
+  } catch (error) {
+    if (storedFileId) {
+      try { await fileBucket().delete(new mongoose.Types.ObjectId(storedFileId)); } catch { /* retain the original error */ }
     }
-    return res.status(201).json({
-      data: {
-        document: publicStructuredRecord(document.toObject()),
-        ingestion: publicStructuredRecord(ingestion.toObject(), true),
-      },
-    });
+    if (error?.code === 11000 && req.file) {
+      const hash = createHash('sha256').update(req.file.buffer).digest('hex');
+      const duplicate = await Document.findOne({ workspaceId: req.user.workspaceId, contentHash: hash });
+      if (duplicate) return res.status(200).json({ data: { document: publicStructuredRecord(duplicate.toObject()), ingestion: null, duplicate: true } });
+    }
+    return next(error);
+  }
+}
+
+app.post('/api/documents/:id/retry', async (req, res, next) => {
+  const lockKey = `${req.user.workspaceId}:${req.params.id}`;
+  if (retryingDocuments.has(lockKey)) return res.status(409).json({ error: 'This document is already being retried.' });
+  retryingDocuments.add(lockKey);
+  try {
+    await connectDatabase();
+    const document = await Document.findOne({ workspaceId: req.user.workspaceId, key: req.params.id });
+    if (!document) return res.status(404).json({ error: 'Document not found.' });
+    if (!document.fileId) return res.status(409).json({ error: 'The original file is unavailable, so this upload cannot be retried.' });
+    if (document.status !== 'Failed') return res.status(409).json({ error: 'Only failed uploads can be retried.' });
+    const ingestion = await IngestionRecord.findOne({ workspaceId: req.user.workspaceId, documentId: document.id }).sort({ updatedAt: -1 });
+    if (!ingestion) return res.status(404).json({ error: 'Ingestion record not found.' });
+    const buffer = await readStoredFile(document.fileId);
+    ingestion.attempt += 1;
+    await processIngestion(document, ingestion, buffer);
+    return res.json({ data: { document: publicStructuredRecord(document.toObject()), ingestion: publicStructuredRecord(ingestion.toObject(), true) } });
   } catch (error) {
     return next(error);
+  } finally {
+    retryingDocuments.delete(lockKey);
   }
 });
 
