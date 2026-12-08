@@ -8,6 +8,7 @@ export const COLLECTIONS = {
   documentCollections: 'document_collections',
   searchAnswers: 'search_answers',
   recentSearches: 'recent_searches',
+  searchEvents: 'search_events',
   analytics: 'analytics_snapshots',
   dashboardSummary: 'dashboard_summaries',
   teamMembers: 'team_members',

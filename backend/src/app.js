@@ -13,6 +13,7 @@ import { DOCUMENT_TYPES, Document } from './models/Document.js';
 import { IngestionRecord } from './models/IngestionRecord.js';
 import { SOURCE_AUTH_TYPES, SOURCE_SCHEDULES, Source } from './models/Source.js';
 import { SourceSyncEvent } from './models/SourceSyncEvent.js';
+import { SEARCH_DATE_FILTERS, SearchEvent } from './models/SearchEvent.js';
 import { modelFor } from './models/SeedRecord.js';
 
 const app = express();
@@ -63,7 +64,6 @@ const endpointCollections = [
   ['/api/folders', COLLECTIONS.folders],
   ['/api/collections', COLLECTIONS.documentCollections],
   ['/api/answers', COLLECTIONS.searchAnswers],
-  ['/api/recent-searches', COLLECTIONS.recentSearches],
   ['/api/dashboard-summary', COLLECTIONS.dashboardSummary],
   ['/api/team', COLLECTIONS.teamMembers],
   ['/api/permissions', COLLECTIONS.permissions],
@@ -81,6 +81,145 @@ const structuredEndpoints = [
   { route: '/api/sources', collection: COLLECTIONS.sources, idField: 'id', filters: ['status'] },
   { route: '/api/ingestion', collection: COLLECTIONS.ingestionRecords, idField: 'key', filters: ['status', 'sourceId', 'documentId'], keepKey: true },
 ];
+
+function normalizeSearchText(value) {
+  return String(value).toLocaleLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function dateFilterCutoff(dateFilter) {
+  if (dateFilter === 'any') return null;
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - (dateFilter === '1y' ? 365 : 365 * 5));
+  return cutoff.toISOString().slice(0, 10);
+}
+
+function publicSearchEvent(event) {
+  return {
+    key: event.key,
+    query: event.query,
+    sourceFilter: event.sourceFilter,
+    dateFilter: event.dateFilter,
+    outcome: event.outcome,
+    resultCount: event.resultCount,
+    createdAt: event.createdAt,
+  };
+}
+
+app.post('/api/search', async (req, res, next) => {
+  try {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const sourceFilter = typeof req.body?.source === 'string' ? req.body.source.trim() : 'all';
+    const dateFilter = typeof req.body?.dateRange === 'string' ? req.body.dateRange : 'any';
+    if (!query || query.length > 500) return res.status(400).json({ error: 'Enter a search up to 500 characters.' });
+    if (!sourceFilter || sourceFilter.length > 100 || /[\u0000-\u001f]/.test(sourceFilter)) {
+      return res.status(400).json({ error: 'Choose a valid data source filter.' });
+    }
+    if (!SEARCH_DATE_FILTERS.includes(dateFilter)) return res.status(400).json({ error: 'Choose a supported date filter.' });
+
+    const terms = [...new Set(normalizeSearchText(query))];
+    if (!terms.length) return res.status(400).json({ error: 'Enter a search containing letters or numbers.' });
+
+    await connectDatabase();
+    const criteria = { workspaceId: req.user.workspaceId, status: 'Indexed' };
+    if (sourceFilter !== 'all') criteria.source = sourceFilter;
+    const cutoff = dateFilterCutoff(dateFilter);
+    if (cutoff) criteria.indexed = { $gte: cutoff };
+
+    const documents = await Document.find(criteria)
+      .select('id name type source folder indexed author size excerpt +content +contentChunks')
+      .lean();
+    const sourceRecords = await Source.find({ workspaceId: req.user.workspaceId }).select('id name').lean();
+    const sourceNames = new Map(sourceRecords.map((source) => [source.id, source.name]));
+    const queryPhrase = normalizeSearchText(query).join(' ');
+    const matches = [];
+    let searchedPassages = 0;
+
+    for (const document of documents) {
+      let passages;
+      if (Array.isArray(document.contentChunks) && document.contentChunks.some((chunk) => typeof chunk === 'string' && chunk.trim())) {
+        passages = document.contentChunks.filter((chunk) => typeof chunk === 'string' && chunk.trim());
+      } else if (typeof document.content === 'string' && document.content.trim()) {
+        passages = splitContentIntoChunks(document.content);
+      } else if (typeof document.excerpt === 'string' && document.excerpt.trim()) {
+        passages = [document.excerpt.trim()];
+      } else {
+        passages = [];
+      }
+
+      searchedPassages += passages.length;
+      passages.forEach((passage, index) => {
+        const normalizedPassage = normalizeSearchText(passage).join(' ');
+        const passageTerms = normalizeSearchText(passage);
+        const frequencies = new Map();
+        for (const term of passageTerms) frequencies.set(term, (frequencies.get(term) || 0) + 1);
+        const matchedTerms = terms.filter((term) => frequencies.has(term));
+        if (!matchedTerms.length) return;
+
+        const termScore = matchedTerms.reduce((score, term) => score + Math.min(frequencies.get(term), 4), 0);
+        const phraseScore = normalizedPassage.includes(queryPhrase) ? 25 : 0;
+        matches.push({
+          score: matchedTerms.length * 10 + termScore + phraseScore,
+          relevance: Math.round((matchedTerms.length / terms.length) * 100),
+          documentId: document.id,
+          name: document.name,
+          type: document.type,
+          source: document.source,
+          sourceName: sourceNames.get(document.source) || document.source,
+          folder: document.folder,
+          indexed: document.indexed,
+          author: document.author,
+          size: document.size,
+          passage,
+          location: passages.length > 1 ? `Passage ${index + 1}` : 'Stored excerpt',
+          passageIndex: index,
+        });
+      });
+    }
+
+    matches.sort((a, b) => b.score - a.score || String(b.indexed || '').localeCompare(String(a.indexed || '')) || a.documentId.localeCompare(b.documentId) || a.passageIndex - b.passageIndex);
+    const totalMatches = matches.length;
+    const matchedDocuments = new Set(matches.map((match) => match.documentId)).size;
+    const passages = matches.slice(0, 20).map(({ score: _score, passageIndex: _passageIndex, ...match }) => match);
+    const createdAt = new Date();
+    const searchEvent = await SearchEvent.create({
+      workspaceId: req.user.workspaceId,
+      userId: req.user.id,
+      key: `search-${randomUUID()}`,
+      query,
+      sourceFilter,
+      dateFilter,
+      outcome: totalMatches ? 'matched' : 'no_match',
+      resultCount: totalMatches,
+      createdAt,
+    });
+
+    return res.json({
+      data: {
+        query,
+        passages,
+        totalMatches,
+        matchedDocuments,
+        searchedPassages,
+        recentSearch: publicSearchEvent(searchEvent),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/recent-searches', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const records = await SearchEvent.find({ workspaceId: req.user.workspaceId, userId: req.user.id })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(10)
+      .lean();
+    return res.json({ data: records.map(publicSearchEvent), count: records.length });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 function publicStructuredRecord(record, keepKey = false) {
   const data = { ...record };

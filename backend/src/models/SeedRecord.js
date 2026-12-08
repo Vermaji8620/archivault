@@ -4,6 +4,7 @@ import { Document } from './Document.js';
 import { IngestionRecord } from './IngestionRecord.js';
 import { Source } from './Source.js';
 import { SourceSyncEvent } from './SourceSyncEvent.js';
+import { SearchEvent } from './SearchEvent.js';
 import { Workspace } from './Workspace.js';
 
 const seedRecordSchema = new mongoose.Schema({
@@ -22,6 +23,7 @@ const structuredModels = new Map([
   [COLLECTIONS.documents, Document],
   [COLLECTIONS.sources, Source],
   [COLLECTIONS.sourceSyncEvents, SourceSyncEvent],
+  [COLLECTIONS.searchEvents, SearchEvent],
   [COLLECTIONS.ingestionRecords, IngestionRecord],
 ]);
 
@@ -33,5 +35,5 @@ export function modelFor(collectionName) {
 }
 
 export function isStructuredCollection(collectionName) {
-  return [COLLECTIONS.workspace, COLLECTIONS.documents, COLLECTIONS.sources, COLLECTIONS.ingestionRecords].includes(collectionName);
+  return [COLLECTIONS.workspace, COLLECTIONS.documents, COLLECTIONS.sources, COLLECTIONS.ingestionRecords, COLLECTIONS.searchEvents].includes(collectionName);
 }
