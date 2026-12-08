@@ -143,6 +143,26 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
   });
 }
 
+app.patch('/api/documents/:id/archive', async (req, res, next) => {
+  try {
+    if (typeof req.body?.archived !== 'boolean') {
+      return res.status(400).json({ error: 'The archived value must be true or false.' });
+    }
+    await connectDatabase();
+    const document = await Document.findOne({ workspaceId: req.user.workspaceId, key: req.params.id });
+    if (!document) return res.status(404).json({ error: 'Document not found.' });
+
+    const tags = new Set(document.tags);
+    if (req.body.archived) tags.add('archived');
+    else tags.delete('archived');
+    document.tags = [...tags];
+    await document.save();
+    return res.json({ data: publicStructuredRecord(document.toObject()) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.get('/api/workspace', async (req, res, next) => {
   try {
     await connectDatabase();

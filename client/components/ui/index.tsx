@@ -1,7 +1,7 @@
 'use client'
 
 import { AnimatePresence, animate, motion, useInView, useReducedMotion } from 'framer-motion'
-import { CheckCircle2, Cloud, Building2, Server, Loader2, X } from 'lucide-react'
+import { CheckCircle2, Cloud, Building2, Server, Database, Loader2, X } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ease, itemVariants, spring } from '../../lib/motion'
@@ -150,8 +150,8 @@ export const SOURCE_META: Record<SourceId, { icon: typeof Cloud; tint: string; f
   upload: { icon: Cloud, tint: 'bg-brand-50', fg: 'text-brand-600' },
 }
 
-export function SourceIcon({ id, size = 40 }: { id: SourceId; size?: number }) {
-  const m = SOURCE_META[id]
+export function SourceIcon({ id, size = 40 }: { id: string; size?: number }) {
+  const m = SOURCE_META[id as SourceId] ?? { icon: Database, tint: 'bg-line-soft', fg: 'text-ink-2' }
   const I = m.icon
   return (
     <span className={cx('flex flex-none items-center justify-center rounded-xl', m.tint, m.fg)} style={{ width: size, height: size }}>

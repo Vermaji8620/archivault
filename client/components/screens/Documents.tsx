@@ -9,7 +9,7 @@ import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segment
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import { SOURCE_LABEL, formatDate } from '../../lib/data'
-import type { Doc, DocType } from '../../lib/data'
+import type { Doc, DocType, SourceId } from '../../lib/data'
 import { ease, fadeUp, listVariants } from '../../lib/motion'
 
 type Tab = 'all' | 'recent' | 'shared' | 'archived'
@@ -32,10 +32,12 @@ type IngestionResponse = {
   }
 }
 
-const COLLECTIONS = [
-  { name: 'Supply chain cases', count: 7 },
-  { name: 'Cross-border data matters', count: 9 },
-]
+type ApiCollection = { key?: string; name: string; count?: number | null }
+type ApiSource = { id: string; name: string }
+
+function sourceLabel(id: string, sourcesById: Map<string, ApiSource>) {
+  return SOURCE_LABEL[id as SourceId] ?? sourcesById.get(id)?.name ?? id
+}
 
 function inTab(d: Doc, t: Tab) {
   if (t === 'archived') return d.tags.includes('archived')
@@ -66,6 +68,11 @@ export default function Documents() {
   const toast = useToast()
   const [docs, setDocs] = useState<Doc[]>([])
   const [folders, setFolders] = useState<string[]>([])
+  const [collections, setCollections] = useState<ApiCollection[]>([])
+  const [collectionsError, setCollectionsError] = useState('')
+  const [sources, setSources] = useState<ApiSource[]>([])
+  const [archiveBusyIds, setArchiveBusyIds] = useState<Set<string>>(() => new Set())
+  const archiveBusyIdsRef = useRef(new Set<string>())
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
@@ -91,8 +98,20 @@ export default function Documents() {
         apiRequest<ApiList<ApiDocument>>('/api/documents'),
         apiRequest<ApiList<{ name: string }>>('/api/folders'),
       ])
+      const [collectionResult, sourceResult] = await Promise.allSettled([
+        apiRequest<ApiList<ApiCollection>>('/api/collections'),
+        apiRequest<ApiList<ApiSource>>('/api/sources'),
+      ])
       setDocs(documentResult.data.map(normalizeDocument))
       setFolders(folderResult.data.map((item) => item.name))
+      if (collectionResult.status === 'fulfilled') {
+        setCollections(collectionResult.value.data.filter((item) => typeof item.name === 'string' && item.name.trim()))
+        setCollectionsError('')
+      } else {
+        setCollections([])
+        setCollectionsError(collectionResult.reason instanceof ApiError ? collectionResult.reason.message : 'Collections could not be loaded.')
+      }
+      setSources(sourceResult.status === 'fulfilled' ? sourceResult.value.data : [])
     } catch (error) {
       setLoadError(error instanceof ApiError ? error.message : 'Documents could not be loaded. Check your connection and try again.')
     } finally {
@@ -102,6 +121,14 @@ export default function Documents() {
 
   useEffect(() => { void loadData() }, [loadData, reload])
 
+  const sourcesById = useMemo(() => new Map(sources.map((source) => [source.id, source] as const)), [sources])
+  const sourceOptions = useMemo(() => {
+    const sourceIds = new Set([...sources.map((source) => source.id), ...docs.map((document) => document.source)])
+    return [...sourceIds]
+      .map((id) => ({ id, label: sourceLabel(id, sourcesById) }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [docs, sources, sourcesById])
+
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return docs
@@ -110,7 +137,7 @@ export default function Documents() {
       .filter((d) => (src === 'all' || d.source === src) && (type === 'all' || d.type === type) && (status === 'all' || d.status === status))
       .sort((a, b) => {
         const value = (document: Doc) => sort.key === 'source'
-          ? SOURCE_LABEL[document.source]
+          ? sourceLabel(document.source, sourcesById)
           : sort.key === 'indexed' && document.status !== 'Indexed'
             ? ''
             : document[sort.key]
@@ -118,7 +145,7 @@ export default function Documents() {
         const bv = value(b)
         return av < bv ? -sort.dir : av > bv ? sort.dir : 0
       })
-  }, [docs, tab, folder, q, src, type, status, sort])
+  }, [docs, tab, folder, q, src, type, status, sort, sourcesById])
 
   const counts = { all: docs.filter((d) => inTab(d, 'all')).length, recent: docs.filter((d) => inTab(d, 'recent')).length, shared: docs.filter((d) => inTab(d, 'shared')).length, archived: docs.filter((d) => inTab(d, 'archived')).length }
   const filtered = !!(q || src !== 'all' || type !== 'all' || status !== 'all')
@@ -126,11 +153,26 @@ export default function Documents() {
 
   const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === 'indexed' ? -1 : 1 }))
 
-  const toggleArchive = (d: Doc) => {
+  const toggleArchive = async (d: Doc) => {
+    if (archiveBusyIdsRef.current.has(d.id)) return
     const arch = d.tags.includes('archived')
-    setDocs((all) => all.map((x) => (x.id === d.id ? { ...x, tags: arch ? x.tags.filter((t) => t !== 'archived') : [...x.tags, 'archived'] } : x)))
-    if (preview?.id === d.id) setPreview(null)
-    toast(arch ? `Restored “${d.name}”` : `Archived “${d.name}”`)
+    archiveBusyIdsRef.current.add(d.id)
+    setArchiveBusyIds(new Set(archiveBusyIdsRef.current))
+    try {
+      const result = await apiRequest<{ data: ApiDocument }>(`/api/documents/${encodeURIComponent(d.id)}/archive`, {
+        method: 'PATCH',
+        body: JSON.stringify({ archived: !arch }),
+      })
+      const updated = normalizeDocument(result.data)
+      setDocs((all) => all.map((document) => document.id === d.id ? updated : document))
+      setPreview((current) => current?.id === d.id ? updated : current)
+      toast(arch ? `Restored “${d.name}”` : `Archived “${d.name}”`)
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'The document archive change could not be saved.')
+    } finally {
+      archiveBusyIdsRef.current.delete(d.id)
+      setArchiveBusyIds(new Set(archiveBusyIdsRef.current))
+    }
   }
 
   const addFiles = async (files: FileList | null) => {
@@ -218,10 +260,16 @@ export default function Documents() {
           </div>
           <p className="eyebrow px-3 pb-2 pt-5">Collections</p>
           <div className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">
-            {COLLECTIONS.map((c) => (
-              <button key={c.name} onClick={() => toast(`Collections open in the full product; “${c.name}” is demo data`)} className="flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 transition-colors hover:bg-canvas lg:w-full">
-                <span className="h-2.5 w-2.5 flex-none rounded-[4px] bg-brand-200" /> <span className="flex-1 whitespace-nowrap text-left">{c.name}</span> <span className="text-xs text-ink-muted">{c.count}</span>
-              </button>
+            {collectionsError ? (
+              <p className="px-3 py-2 text-xs text-ink-muted">Collections unavailable.</p>
+            ) : collections.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-ink-muted">No collections yet.</p>
+            ) : collections.map((collection) => (
+              <div key={collection.key ?? collection.name} className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 lg:w-full">
+                <span className="h-2.5 w-2.5 flex-none rounded-[4px] bg-brand-200" />
+                <span className="flex-1 whitespace-nowrap">{collection.name}</span>
+                <span className="text-xs text-ink-muted">{Number.isFinite(collection.count) ? collection.count : '—'}</span>
+              </div>
             ))}
           </div>
         </Card>
@@ -234,14 +282,14 @@ export default function Documents() {
               <input id="doc-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or author…" className="input pl-10" />
             </div>
             {[
-              { id: 'f-src', label: 'Data source', v: src, set: setSrc, opts: [['all', 'All sources'], ['sharepoint', 'SharePoint'], ['gdrive', 'Google Drive'], ['upload', 'Workspace Upload']] },
-              { id: 'f-type', label: 'File type', v: type, set: setType, opts: [['all', 'All types'], ['PDF', 'PDF'], ['DOCX', 'DOCX'], ['PPTX', 'PPTX'], ['XLSX', 'XLSX'], ['TXT', 'TXT']] },
-              { id: 'f-status', label: 'Status', v: status, set: setStatus, opts: [['all', 'Any status'], ['Indexed', 'Indexed'], ['Processing', 'Processing'], ['Queued', 'Queued'], ['Failed', 'Failed']] },
+              { id: 'f-src', label: 'Data source', v: src, set: setSrc, opts: [{ value: 'all', label: 'All sources' }, ...sourceOptions.map((source) => ({ value: source.id, label: source.label }))] },
+              { id: 'f-type', label: 'File type', v: type, set: setType, opts: [{ value: 'all', label: 'All types' }, ...['PDF', 'DOCX', 'PPTX', 'XLSX', 'TXT'].map((value) => ({ value, label: value }))] },
+              { id: 'f-status', label: 'Status', v: status, set: setStatus, opts: [{ value: 'all', label: 'Any status' }, ...['Indexed', 'Processing', 'Queued', 'Failed'].map((value) => ({ value, label: value }))] },
             ].map((f) => (
               <div key={f.id} className="flex-[1_1_150px]">
                 <label htmlFor={f.id} className="sr-only">{f.label}</label>
                 <select id={f.id} value={f.v} onChange={(e) => f.set(e.target.value)} className="select">
-                  {f.opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  {f.opts.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
               </div>
             ))}
@@ -297,13 +345,13 @@ export default function Documents() {
                             </button>
                           </td>
                           <td className="px-4 py-3 text-ink-2">{d.type}</td>
-                          <td className="px-4 py-3"><span className="flex items-center gap-2 text-ink-2"><SourceIcon id={d.source} size={26} /> {SOURCE_LABEL[d.source]}</span></td>
+                          <td className="px-4 py-3"><span className="flex items-center gap-2 text-ink-2"><SourceIcon id={d.source} size={26} /> {sourceLabel(d.source, sourcesById)}</span></td>
                           <td className="whitespace-nowrap px-4 py-3 text-ink-2">{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</td>
                           <td className="px-4 py-3"><StatusBadge status={d.status} /></td>
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
                             <Link className="icon-btn" href="/search" aria-label={`Ask about ${d.name}`}><Sparkles size={16} /></Link>
-                            <button className="icon-btn" onClick={() => toggleArchive(d)} aria-label={d.tags.includes('archived') ? `Restore ${d.name}` : `Archive ${d.name}`}>
+                            <button className="icon-btn" disabled={archiveBusyIds.has(d.id)} onClick={() => void toggleArchive(d)} aria-label={d.tags.includes('archived') ? `Restore ${d.name}` : `Archive ${d.name}`}>
                               {d.tags.includes('archived') ? <ArchiveRestore size={16} /> : <Archive size={16} />}
                             </button>
                           </td>
@@ -328,7 +376,7 @@ export default function Documents() {
                           <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-ink-muted">{d.excerpt}</p>
                         </div>
                         <div className="mt-auto flex items-center justify-between border-t border-line-soft pt-3 text-xs text-ink-muted">
-                          <span className="flex items-center gap-1.5"><SourceIcon id={d.source} size={22} /> {SOURCE_LABEL[d.source]}</span>
+                          <span className="flex items-center gap-1.5"><SourceIcon id={d.source} size={22} /> {sourceLabel(d.source, sourcesById)}</span>
                           <span>{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</span>
                         </div>
                       </motion.button>
@@ -341,7 +389,7 @@ export default function Documents() {
         </Card>
       </div>
 
-      <p className="text-xs text-ink-muted">Documents and upload statuses are saved in the workspace database. Text files are indexed in this sample workflow; PDF and Office extractors and archive persistence are not configured.</p>
+      <p className="text-xs text-ink-muted">Documents, upload statuses, and archive changes are saved in the workspace database. Text files are indexed in this sample workflow; PDF and Office extractors are not configured.</p>
 
       {/* Preview drawer */}
       <AnimatePresence>
@@ -381,7 +429,7 @@ export default function Documents() {
                   <p className="rounded-2xl border border-line p-4 text-sm leading-relaxed text-ink-2">{preview.excerpt}</p>
                 </motion.div>
                 <motion.dl variants={fadeUp} className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2.5 text-sm">
-                  <dt className="text-ink-muted">Data source</dt><dd className="flex items-center gap-2"><SourceIcon id={preview.source} size={22} /> {SOURCE_LABEL[preview.source]}</dd>
+                  <dt className="text-ink-muted">Data source</dt><dd className="flex items-center gap-2"><SourceIcon id={preview.source} size={22} /> {sourceLabel(preview.source, sourcesById)}</dd>
                   <dt className="text-ink-muted">Folder</dt><dd>{preview.folder}</dd>
                   <dt className="text-ink-muted">Author</dt><dd>{preview.author}</dd>
                   <dt className="text-ink-muted">Date indexed</dt><dd>{preview.status === 'Indexed' && preview.indexed ? formatDate(preview.indexed) : 'Not indexed'}</dd>
@@ -390,7 +438,7 @@ export default function Documents() {
                 </motion.dl>
                 <motion.div variants={fadeUp} className="flex flex-wrap gap-3">
                   <Link href="/search" className="btn-primary flex-1 whitespace-nowrap"><Sparkles size={16} /> Ask AI</Link>
-                  <button className="btn-secondary flex-1 whitespace-nowrap" onClick={() => toggleArchive(preview)}>{preview.tags.includes('archived') ? <><ArchiveRestore size={16} /> Restore</> : <><Archive size={16} /> Archive</>}</button>
+                  <button className="btn-secondary flex-1 whitespace-nowrap" disabled={archiveBusyIds.has(preview.id)} onClick={() => void toggleArchive(preview)}>{preview.tags.includes('archived') ? <><ArchiveRestore size={16} /> Restore</> : <><Archive size={16} /> Archive</>}</button>
                 </motion.div>
               </motion.div>
             </motion.aside>
