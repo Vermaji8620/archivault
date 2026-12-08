@@ -65,7 +65,7 @@ function normalizeDocument(document: ApiDocument): Doc {
   }
 }
 
-export default function Documents() {
+export default function Documents({ requestedDocumentId }: { requestedDocumentId?: string } = {}) {
   const toast = useToast()
   const [docs, setDocs] = useState<Doc[]>([])
   const [folders, setFolders] = useState<string[]>([])
@@ -88,6 +88,7 @@ export default function Documents() {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'indexed', dir: -1 })
   const [view, setView] = useState<'list' | 'grid'>('list')
   const [preview, setPreview] = useState<Doc | null>(null)
+  const documentLinkHandled = useRef<string | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [uploads, setUploads] = useState<Upload[]>([])
   const [drag, setDrag] = useState(false)
@@ -123,6 +124,13 @@ export default function Documents() {
   }, [])
 
   useEffect(() => { void loadData() }, [loadData, reload])
+
+  useEffect(() => {
+    if (loading || !requestedDocumentId || documentLinkHandled.current === requestedDocumentId) return
+    documentLinkHandled.current = requestedDocumentId
+    const document = docs.find((item) => item.id === requestedDocumentId)
+    if (document) setPreview(document)
+  }, [docs, loading, requestedDocumentId])
 
   const sourcesById = useMemo(() => new Map(sources.map((source) => [source.id, source] as const)), [sources])
   const sourceOptions = useMemo(() => {

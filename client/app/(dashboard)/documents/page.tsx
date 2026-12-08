@@ -1,5 +1,6 @@
-'use client'
+import { Suspense } from 'react'
+import DocumentsRoute from '@/components/layout/DocumentsRoute'
 
-import Documents from '@/components/screens/Documents'
-
-export default function DocumentsPage() { return <Documents /> }
+export default function DocumentsPage() {
+  return <Suspense fallback={<p className="text-sm text-ink-muted">Loading documents…</p>}><DocumentsRoute /></Suspense>
+}

@@ -1,41 +1,147 @@
 'use client'
 
 import { AnimatePresence, motion } from 'framer-motion'
-import { Building2, Check, FolderPlus, MailPlus, Minus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
-import { useState } from 'react'
+import { Building2, Check, MailPlus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, cx, useToast } from '../ui'
-import { ACTIVITY, CASE_STUDY, MEMBERS, PERMISSIONS, WORKSPACE } from '../../lib/data'
-import type { Member, Role } from '../../lib/data'
+import { ApiError, apiRequest } from '../../lib/api'
+import type { ApiList } from '../../lib/api'
+import { CASE_STUDY } from '../../lib/data'
 import { fadeUp, listVariants } from '../../lib/motion'
 
-const ROLES: Role[] = ['Admin', 'Editor', 'Viewer']
-const ACT_ICON = { search: Search, sync: RefreshCw, upload: Upload, member: UserPlus, collection: FolderPlus }
+type Role = 'admin' | 'reviewer' | 'member'
+type Member = { id: string; invitationId?: string; name: string; email: string; role: Role; team: string; status: 'Active' | 'Invited'; last: string | null }
+type CurrentUser = { id: string }
+type WorkspaceInfo = { name: string; plan: string | null; region: string | null; created: string | null }
+type SourceInfo = { id: string; name: string; status: string }
+type ActivityEvent = { kind: 'search' | 'sync' | 'upload'; who: string; what: string; createdAt: string }
 
-function initials(n: string) {
-  return n.split(' ').map((p) => p[0]).slice(0, 2).join('')
+const ROLES: { value: Role; label: string }[] = [
+  { value: 'admin', label: 'Admin' },
+  { value: 'reviewer', label: 'Reviewer' },
+  { value: 'member', label: 'Member' },
+]
+const ACTIONS = ['Search and ask the AI', 'Open cited source documents', 'Upload and tag documents', 'Manage collections', 'Connect data sources', 'Manage members and roles']
+const ACT_ICON = { search: Search, sync: RefreshCw, upload: Upload }
+
+function displayName(name: string) {
+  return name.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+}
+
+function initials(name: string) {
+  return displayName(name).split(/\s+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join('').toUpperCase()
+}
+
+function readableDate(value: string | null) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
 }
 
 export default function Team() {
   const toast = useToast()
-  const [members, setMembers] = useState<Member[]>(MEMBERS)
+  const [members, setMembers] = useState<Member[]>([])
+  const [currentUserId, setCurrentUserId] = useState('')
+  const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null)
+  const [sources, setSources] = useState<SourceInfo[]>([])
+  const [activity, setActivity] = useState<ActivityEvent[]>([])
   const [inviteOpen, setInviteOpen] = useState(false)
   const [email, setEmail] = useState('')
-  const [role, setRole] = useState<Role>('Viewer')
+  const [role, setRole] = useState<Role>('member')
   const [filter, setFilter] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
 
-  const invite = (e: FormEvent) => {
-    e.preventDefault()
-    const v = email.trim()
-    if (!/^\S+@\S+\.\S+$/.test(v)) return
-    const name = v.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-    setMembers((m) => [...m, { id: 'm' + Date.now(), name, email: v, role, team: '—', status: 'Invited', last: '—' }])
-    setInviteOpen(false)
-    setEmail('')
-    toast(`Invitation ready for ${v} (demo, not sent)`)
+  const loadData = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [teamResponse, workspaceResponse, activityResponse, sourceResponse, currentUserResponse] = await Promise.all([
+        apiRequest<ApiList<Member>>('/api/team'),
+        apiRequest<{ data: WorkspaceInfo }>('/api/workspace'),
+        apiRequest<ApiList<ActivityEvent>>('/api/activity'),
+        apiRequest<ApiList<SourceInfo>>('/api/sources'),
+        apiRequest<{ user: CurrentUser }>('/api/auth/me'),
+      ])
+      setMembers(teamResponse.data)
+      setCurrentUserId(currentUserResponse.user.id)
+      setWorkspace(workspaceResponse.data)
+      setActivity(activityResponse.data)
+      setSources(sourceResponse.data)
+    } catch (loadError) {
+      setError(loadError instanceof ApiError ? loadError.message : 'Workspace information could not be loaded.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void loadData() }, [loadData])
+
+  const invite = async (event: FormEvent) => {
+    event.preventDefault()
+    const value = email.trim()
+    if (!/^\S+@\S+\.\S+$/.test(value)) return
+    setSaving(true)
+    try {
+      await apiRequest('/api/team/invitations', { method: 'POST', body: JSON.stringify({ email: value, role }) })
+      setInviteOpen(false)
+      setEmail('')
+      await loadData()
+      toast('Invitation saved. No email was sent.')
+    } catch (saveError) {
+      toast(saveError instanceof ApiError ? saveError.message : 'The invitation could not be saved.')
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const shown = members.filter((m) => !filter || (m.name + m.email + m.team).toLowerCase().includes(filter.toLowerCase()))
+  const updateRole = async (member: Member, nextRole: Role) => {
+    if (member.status === 'Invited' && member.invitationId) {
+      setSaving(true)
+      try {
+        await apiRequest(`/api/team/invitations/${encodeURIComponent(member.invitationId)}`, { method: 'PATCH', body: JSON.stringify({ role: nextRole }) })
+        await loadData()
+      } catch (saveError) {
+        toast(saveError instanceof ApiError ? saveError.message : 'The role could not be updated.')
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
+    setSaving(true)
+    try {
+      await apiRequest(`/api/team/${encodeURIComponent(member.id)}`, { method: 'PATCH', body: JSON.stringify({ role: nextRole }) })
+      await loadData()
+      toast(`${member.name}'s role label was updated.`)
+    } catch (saveError) {
+      toast(saveError instanceof ApiError ? saveError.message : 'The role could not be updated.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const removeMember = async (member: Member) => {
+    setSaving(true)
+    try {
+      const route = member.status === 'Invited' && member.invitationId
+        ? `/api/team/invitations/${encodeURIComponent(member.invitationId)}`
+        : `/api/team/${encodeURIComponent(member.id)}`
+      await apiRequest(route, { method: 'DELETE' })
+      await loadData()
+      toast(member.status === 'Invited' ? 'Pending invitation removed.' : 'Workspace access removed.')
+    } catch (saveError) {
+      toast(saveError instanceof ApiError ? saveError.message : 'The team record could not be removed.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const shown = members.filter((member) => !filter || (member.name + member.email + member.team).toLowerCase().includes(filter.toLowerCase()))
+  const activeCount = members.filter((member) => member.status === 'Active').length
+  const invitedCount = members.filter((member) => member.status === 'Invited').length
+  const connectedSources = sources.filter((source) => source.status === 'connected').map((source) => source.name)
 
   return (
     <div className="flex flex-col gap-6">
@@ -45,141 +151,90 @@ export default function Team() {
         actions={<motion.button whileTap={{ scale: 0.97 }} className="btn-primary" onClick={() => setInviteOpen(true)}><MailPlus size={16} /> Invite team member</motion.button>}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="flex flex-col gap-5 p-6">
-          <div className="flex items-center gap-3.5">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand text-white"><Building2 size={22} /></span>
-            <div>
-              <h2 className="text-[17px] font-semibold">{WORKSPACE.name}</h2>
-              <p className="text-[13px] text-ink-muted">Sample workspace</p>
-            </div>
-          </div>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm">
-            <dt className="text-ink-muted">Plan</dt><dd><Pill tone="brand">{WORKSPACE.plan}</Pill></dd>
-            <dt className="text-ink-muted">Members</dt><dd className="font-medium">{members.length}</dd>
-            <dt className="text-ink-muted">Data region</dt><dd className="font-medium">{WORKSPACE.region}</dd>
-            <dt className="text-ink-muted">Created</dt><dd className="font-medium">{WORKSPACE.created}</dd>
-            <dt className="text-ink-muted">Sources</dt><dd className="font-medium">SharePoint, Google Drive</dd>
-          </dl>
-          <div className="rounded-2xl bg-canvas p-4 text-[13px] leading-relaxed text-ink-2">
-            <span className="mb-1 flex items-center gap-2 font-semibold text-ink">Pilot program <DataTag kind="case" /></span>
-            ArchiVault currently has {CASE_STUDY.pilotCustomers} paying pilot customers. This workspace is a sample, not one of them.
-          </div>
-        </Card>
+      {error && <div className="flex items-center justify-between gap-4 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><span>{error}</span><button className="btn-secondary !min-h-[36px]" onClick={() => void loadData()}><RefreshCw size={14} /> Retry</button></div>}
 
-        <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
-          <CardHeader title="Team members" subtitle={`${members.filter((m) => m.status === 'Active').length} active, ${members.filter((m) => m.status === 'Invited').length} invited · sample people`} right={
-            <div className="relative w-full sm:w-56">
-              <Search size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
-              <label htmlFor="mem-q" className="sr-only">Filter members</label>
-              <input id="mem-q" className="input !min-h-[40px] pl-9" placeholder="Filter members" value={filter} onChange={(e) => setFilter(e.target.value)} />
-            </div>
-          } />
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-sm">
-              <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Member</th><th className="pb-3 font-semibold">Team</th><th className="pb-3 font-semibold">Role</th><th className="pb-3 font-semibold">Last active</th><th className="pb-3" /></tr></thead>
-              <motion.tbody variants={listVariants} initial="initial" animate="enter">
-                <AnimatePresence initial={false}>
-                  {shown.map((m) => (
-                    <motion.tr key={m.id} layout variants={fadeUp} initial="initial" animate="enter" exit={{ opacity: 0, x: -10 }} className="border-t border-line-soft">
-                      <td className="py-3 pr-3">
-                        <div className="flex items-center gap-3">
-                          <span className={cx('flex h-9 w-9 flex-none items-center justify-center rounded-full text-xs font-semibold', m.status === 'Invited' ? 'border border-dashed border-brand-300 text-brand-600' : 'bg-brand-50 text-brand-600')}>{initials(m.name)}</span>
-                          <span className="min-w-0">
-                            <span className="flex items-center gap-2 font-medium">{m.name}{m.status === 'Invited' && <Pill tone="amber" className="!py-0.5 !text-[11px]">Invited</Pill>}</span>
-                            <span className="block truncate text-xs text-ink-muted">{m.email}</span>
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-3 pr-3 text-ink-2">{m.team}</td>
-                      <td className="py-3 pr-3">
-                        <label htmlFor={'role-' + m.id} className="sr-only">Role for {m.name}</label>
-                        <select id={'role-' + m.id} className="select !min-h-[36px] !w-[120px] !py-0 !text-[13px]" value={m.role} disabled={m.id === 'm1'} onChange={(e) => { const r = e.target.value as Role; setMembers((all) => all.map((x) => (x.id === m.id ? { ...x, role: r } : x))); toast(`${m.name} is now ${r === 'Admin' ? 'an' : 'a'} ${r}`) }}>
-                          {ROLES.map((r) => <option key={r}>{r}</option>)}
-                        </select>
-                      </td>
-                      <td className="whitespace-nowrap py-3 pr-3 text-ink-2">{m.last}</td>
-                      <td className="py-3 text-right">
-                        {m.id !== 'm1' && (
-                          <button className="icon-btn hover:!bg-warn-50 hover:!text-warn" aria-label={`Remove ${m.name}`} onClick={() => { setMembers((all) => all.filter((x) => x.id !== m.id)); toast(`${m.name} removed`) }}><Trash2 size={16} /></button>
-                        )}
-                      </td>
-                    </motion.tr>
-                  ))}
-                </AnimatePresence>
-              </motion.tbody>
-            </table>
-          </div>
-        </Card>
-      </div>
+      {loading ? <div className="grid grid-cols-1 gap-4 lg:grid-cols-3" aria-live="polite"><Card className="h-72 animate-pulse bg-surface-2" hover={false}><span className="sr-only">Loading workspace members</span></Card><Card className="h-72 animate-pulse bg-surface-2 lg:col-span-2" hover={false}><span className="sr-only">Loading team records</span></Card></div> : (
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <Card className="flex flex-col gap-5 p-6">
+              <div className="flex items-center gap-3.5">
+                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand text-white"><Building2 size={22} /></span>
+                <div><h2 className="text-[17px] font-semibold">{workspace?.name || 'Workspace unavailable'}</h2><p className="text-[13px] text-ink-muted">Workspace details</p></div>
+              </div>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm">
+                <dt className="text-ink-muted">Plan</dt><dd><Pill tone="brand">{workspace?.plan || 'Unavailable'}</Pill></dd>
+                <dt className="text-ink-muted">Members</dt><dd className="font-medium">{members.length}</dd>
+                <dt className="text-ink-muted">Data region</dt><dd className="font-medium">{workspace?.region || 'Unavailable'}</dd>
+                <dt className="text-ink-muted">Created</dt><dd className="font-medium">{workspace?.created || 'Unavailable'}</dd>
+                <dt className="text-ink-muted">Sources</dt><dd className="font-medium">{connectedSources.length ? connectedSources.join(', ') : 'None connected'}</dd>
+              </dl>
+              <div className="rounded-2xl bg-canvas p-4 text-[13px] leading-relaxed text-ink-2">
+                <span className="mb-1 flex items-center gap-2 font-semibold text-ink">Pilot program <DataTag kind="case" /></span>
+                ArchiVault currently has {CASE_STUDY.pilotCustomers} paying pilot customers. This is case-study information, not a count of this workspace's customers.
+              </div>
+            </Card>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <Card className="flex flex-col gap-5 p-6 lg:col-span-3">
-          <CardHeader title="Roles and permissions" subtitle="What each role can do in this workspace" />
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[480px] text-sm">
-              <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Permission</th>{ROLES.map((r) => <th key={r} className="pb-3 text-center font-semibold">{r}</th>)}</tr></thead>
-              <tbody>
-                {PERMISSIONS.map((p) => (
-                  <tr key={p.label} className="border-t border-line-soft">
-                    <td className="py-3 pr-4 text-ink-2">{p.label}</td>
-                    {ROLES.map((r) => (
-                      <td key={r} className="py-3 text-center">
-                        {p.roles[r] ? (
-                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand" aria-label="Allowed"><Check size={14} strokeWidth={2.6} /></span>
-                        ) : (
-                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted/60" aria-label="Not allowed"><Minus size={14} /></span>
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
+              <CardHeader title="Team members" subtitle={`${activeCount} active, ${invitedCount} invited`} right={
+                <div className="relative w-full sm:w-56">
+                  <Search size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
+                  <label htmlFor="mem-q" className="sr-only">Filter members</label>
+                  <input id="mem-q" className="input !min-h-[40px] pl-9" placeholder="Filter members" value={filter} onChange={(event) => setFilter(event.target.value)} />
+                </div>
+              } />
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[620px] table-fixed text-sm">
+                  <colgroup><col className="w-[35%]" /><col className="w-[26.5%]" /><col className="w-[20%]" /><col className="w-[14%]" /><col className="w-[4.5%]" /></colgroup>
+                  <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Member</th><th className="pb-3 font-semibold">Team</th><th className="pb-3 font-semibold">Role</th><th className="pb-3 font-semibold">Last active</th><th className="pb-3" /></tr></thead>
+                  <motion.tbody variants={listVariants} initial="initial" animate="enter">
+                    <AnimatePresence initial={false}>
+                      {shown.map((member) => (
+                        <motion.tr key={member.id} layout variants={fadeUp} initial="initial" animate="enter" exit={{ opacity: 0, x: -10 }} className="border-t border-line-soft">
+                          <td className="py-3 pr-3"><div className="flex items-center gap-3"><span className={cx('flex h-9 w-9 flex-none items-center justify-center rounded-full text-xs font-semibold', member.status === 'Invited' ? 'border border-dashed border-brand-300 text-brand-600' : 'bg-brand-50 text-brand-600')}>{initials(member.name)}</span><span className="min-w-0"><span className="flex items-center gap-2 font-medium">{displayName(member.name)}{member.status === 'Invited' && <Pill tone="amber" className="!py-0.5 !text-[11px]">Invited</Pill>}</span><span className="block truncate text-xs text-ink-muted">{member.email}</span></span></div></td>
+                          <td className="py-3 pr-3 text-ink-2">{member.team?.trim() || 'Unassigned'}</td>
+                          <td className="py-3 pr-3"><label htmlFor={'role-' + member.id} className="sr-only">Role for {member.name}</label><select id={'role-' + member.id} disabled={saving} className="select !min-h-[36px] !w-[120px] !py-0 !text-[13px]" value={member.role} onChange={(event) => void updateRole(member, event.target.value as Role)}>{ROLES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></td>
+                          <td className="whitespace-nowrap py-3 pr-3 text-ink-2">{member.status === 'Active' && member.id === currentUserId ? 'Now' : readableDate(member.last)}</td>
+                          <td className="py-3 text-right">{!(member.status === 'Active' && member.id === currentUserId) && <button disabled={saving} className="icon-btn hover:!bg-warn-50 hover:!text-warn disabled:opacity-50" aria-label={member.status === 'Invited' ? `Remove invitation for ${member.email}` : `Remove ${member.name}`} onClick={() => void removeMember(member)}><Trash2 size={16} /></button>}</td>
+                        </motion.tr>
+                      ))}
+                    </AnimatePresence>
+                  </motion.tbody>
+                </table>
+                {!shown.length && <p className="py-8 text-center text-sm text-ink-muted">No workspace members match this filter.</p>}
+              </div>
+            </Card>
           </div>
-        </Card>
 
-        <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
-          <CardHeader title="Activity history" subtitle="Recent workspace events · sample" />
-          <motion.ol variants={listVariants} className="relative flex flex-col gap-5 before:absolute before:bottom-2 before:left-[17px] before:top-2 before:w-px before:bg-line">
-            {ACTIVITY.map((a, i) => {
-              const Icon = ACT_ICON[a.kind]
-              return (
-                <motion.li key={i} variants={fadeUp} className="relative flex gap-3">
-                  <span className="relative flex h-9 w-9 flex-none items-center justify-center rounded-full border border-line bg-surface text-brand"><Icon size={15} /></span>
-                  <div className="pt-1">
-                    <p className="text-sm leading-snug text-ink-2"><span className="font-semibold text-ink">{a.who}</span> {a.what}</p>
-                    <p className="mt-0.5 text-xs text-ink-muted">{a.when}</p>
-                  </div>
-                </motion.li>
-              )
-            })}
-          </motion.ol>
-        </Card>
-      </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+            <Card className="flex flex-col gap-5 p-6 lg:col-span-3">
+              <CardHeader title="Roles and permissions" subtitle="What each role can do in this workspace" />
+              <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-sm">
+                <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Permission</th>{ROLES.map((item) => <th key={item.value} className="pb-3 text-center font-semibold">{item.label}</th>)}</tr></thead>
+                <tbody>{ACTIONS.map((action) => <tr key={action} className="border-t border-line-soft"><td className="py-3 pr-4 text-ink-2">{action}</td>{ROLES.map((item) => <td key={item.value} className="py-3 text-center"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand" aria-label="Available"><Check size={14} strokeWidth={2.6} /></span></td>)}</tr>)}</tbody>
+              </table></div>
+            </Card>
+
+            <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
+              <CardHeader title="Activity history" subtitle="Recent workspace events" />
+              {activity.length ? <motion.ol variants={listVariants} initial="initial" animate="enter" className="relative flex flex-col gap-5 before:absolute before:bottom-2 before:left-[17px] before:top-2 before:w-px before:bg-line">
+                {activity.map((event, index) => {
+                  const Icon = ACT_ICON[event.kind] || UserPlus
+                  return <motion.li key={`${event.kind}-${event.createdAt}-${index}`} variants={fadeUp} className="relative flex gap-3"><span className="relative flex h-9 w-9 flex-none items-center justify-center rounded-full border border-line bg-surface text-brand"><Icon size={15} /></span><div className="min-w-0 pt-1"><p className="break-words text-sm leading-snug text-ink-2"><span className="font-semibold text-ink">{displayName(event.who)}</span> {event.what}</p><p className="mt-0.5 text-xs text-ink-muted">{readableDate(event.createdAt)}</p></div></motion.li>
+                })}
+              </motion.ol> : <div className="py-8 text-center text-sm text-ink-muted">No recorded workspace activity is available yet.</div>}
+            </Card>
+          </div>
+        </>
+      )}
 
       <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite a team member">
-        <form onSubmit={invite} className="flex flex-col gap-4">
-          <div>
-            <label htmlFor="inv-email" className="label mb-1.5 block">Work email</label>
-            <input id="inv-email" type="email" required className="input" placeholder="name@firm.com" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
-          </div>
-          <div>
-            <p className="label mb-1.5">Role</p>
-            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
-              {ROLES.map((r) => (
-                <button type="button" key={r} role="radio" aria-checked={role === r} onClick={() => setRole(r)} className={cx('rounded-2xl border p-3 text-left text-sm transition-colors', role === r ? 'border-brand bg-brand-50 text-brand-600' : 'border-line hover:border-brand-200')}>
-                  <span className="block font-semibold">{r}</span>
-                  <span className="mt-0.5 block text-xs text-ink-muted">{r === 'Admin' ? 'Full control' : r === 'Editor' ? 'Upload & curate' : 'Search & read'}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <p className="text-xs text-ink-muted">Demo only: the member is added to this list, but no email is sent.</p>
-          <div className="flex gap-3">
-            <button type="button" className="btn-secondary flex-1" onClick={() => setInviteOpen(false)}>Cancel</button>
-            <motion.button whileTap={{ scale: 0.97 }} type="submit" className="btn-primary flex-1"><MailPlus size={16} /> Add invite</motion.button>
-          </div>
+        <form onSubmit={invite} className="flex flex-col gap-5">
+          <div><label htmlFor="inv-email" className="label mb-1.5 block">Work email</label><input id="inv-email" type="email" required className="input" placeholder="name@firm.com" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus /></div>
+          <div><p className="label mb-1.5">Role</p><div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
+            {ROLES.map((option) => <button type="button" key={option.value} role="radio" aria-checked={role === option.value} onClick={() => setRole(option.value)} className={cx('rounded-2xl border p-3 text-left text-sm transition-colors', role === option.value ? 'border-brand bg-brand-50 text-brand-600' : 'border-line hover:border-brand-200')}><span className="block font-semibold">{option.label}</span><span className="mt-0.5 block text-xs text-ink-muted">Descriptive only</span></button>)}
+          </div></div>
+          <p className="text-xs text-ink-muted">All authenticated workspace members can use the available features regardless of this label.</p>
+          <div className="flex gap-3"><button type="button" className="btn-secondary flex-1" onClick={() => setInviteOpen(false)}>Cancel</button><motion.button whileTap={{ scale: 0.97 }} type="submit" disabled={saving} className="btn-primary flex-1"><MailPlus size={16} /> {saving ? 'Saving…' : 'Add invite'}</motion.button></div>
         </form>
       </Modal>
     </div>

@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import { COLLECTIONS } from './collections.js';
 
 export const SOURCE_STATUSES = ['connected', 'syncing', 'disconnected'];
+export const SOURCE_SCHEDULES = ['Every hour', 'Nightly', 'Weekly'];
+export const SOURCE_AUTH_TYPES = ['service-account', 'kerberos'];
 
 const sourceSchema = new mongoose.Schema({
   workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
@@ -15,10 +17,11 @@ const sourceSchema = new mongoose.Schema({
   lastSync: { type: String, default: null },
   documentCount: { type: Number, min: 0, default: 0 },
   syncProgress: { type: Number, min: 0, max: 100, default: 0 },
-  schedule: { type: String, default: null },
+  schedule: { type: String, enum: SOURCE_SCHEDULES, default: null },
   locations: { type: [String], default: [] },
   isDemo: { type: Boolean, default: false },
   path: { type: String, default: null },
+  authType: { type: String, enum: SOURCE_AUTH_TYPES, default: null },
   // Keep reference metadata out of API responses; live credentials belong in
   // deployment secrets and are not stored in this field.
   auth: { type: String, select: false, default: undefined },

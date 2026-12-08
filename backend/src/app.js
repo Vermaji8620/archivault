@@ -11,7 +11,11 @@ import { requireAuth, requireTrustedMutationOrigin } from './middleware/requireA
 import { COLLECTIONS } from './models/collections.js';
 import { DOCUMENT_TYPES, Document } from './models/Document.js';
 import { IngestionRecord } from './models/IngestionRecord.js';
+import { SOURCE_AUTH_TYPES, SOURCE_SCHEDULES, Source } from './models/Source.js';
+import { SourceSyncEvent } from './models/SourceSyncEvent.js';
+import { SEARCH_DATE_FILTERS, SearchEvent } from './models/SearchEvent.js';
 import { modelFor } from './models/SeedRecord.js';
+import workspaceDataRouter from './routes/workspaceData.js';
 
 const app = express();
 const MAX_INGESTION_TEXT_BYTES = 128 * 1024;
@@ -55,23 +59,18 @@ app.use('/api/auth', authRouter);
 // All data APIs and future mutation routes require an active account.
 app.use('/api', requireAuth);
 app.use('/api', requireTrustedMutationOrigin(allowedOrigins));
+app.use('/api', workspaceDataRouter);
 
 const endpointCollections = [
   ['/api/source-labels', COLLECTIONS.sourceLabels],
   ['/api/folders', COLLECTIONS.folders],
   ['/api/collections', COLLECTIONS.documentCollections],
   ['/api/answers', COLLECTIONS.searchAnswers],
-  ['/api/recent-searches', COLLECTIONS.recentSearches],
   ['/api/dashboard-summary', COLLECTIONS.dashboardSummary],
-  ['/api/team', COLLECTIONS.teamMembers],
   ['/api/permissions', COLLECTIONS.permissions],
-  ['/api/activity', COLLECTIONS.activity],
   ['/api/notifications', COLLECTIONS.notifications],
-  ['/api/profile', COLLECTIONS.appProfile],
   ['/api/case-study', COLLECTIONS.caseStudy],
   ['/api/reference-config', COLLECTIONS.referenceConfig],
-  ['/api/settings', COLLECTIONS.settings],
-  ['/api/analytics', COLLECTIONS.analytics],
 ];
 
 const structuredEndpoints = [
@@ -79,6 +78,145 @@ const structuredEndpoints = [
   { route: '/api/sources', collection: COLLECTIONS.sources, idField: 'id', filters: ['status'] },
   { route: '/api/ingestion', collection: COLLECTIONS.ingestionRecords, idField: 'key', filters: ['status', 'sourceId', 'documentId'], keepKey: true },
 ];
+
+function normalizeSearchText(value) {
+  return String(value).toLocaleLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
+}
+
+function dateFilterCutoff(dateFilter) {
+  if (dateFilter === 'any') return null;
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - (dateFilter === '1y' ? 365 : 365 * 5));
+  return cutoff.toISOString().slice(0, 10);
+}
+
+function publicSearchEvent(event) {
+  return {
+    key: event.key,
+    query: event.query,
+    sourceFilter: event.sourceFilter,
+    dateFilter: event.dateFilter,
+    outcome: event.outcome,
+    resultCount: event.resultCount,
+    createdAt: event.createdAt,
+  };
+}
+
+app.post('/api/search', async (req, res, next) => {
+  try {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const sourceFilter = typeof req.body?.source === 'string' ? req.body.source.trim() : 'all';
+    const dateFilter = typeof req.body?.dateRange === 'string' ? req.body.dateRange : 'any';
+    if (!query || query.length > 500) return res.status(400).json({ error: 'Enter a search up to 500 characters.' });
+    if (!sourceFilter || sourceFilter.length > 100 || /[\u0000-\u001f]/.test(sourceFilter)) {
+      return res.status(400).json({ error: 'Choose a valid data source filter.' });
+    }
+    if (!SEARCH_DATE_FILTERS.includes(dateFilter)) return res.status(400).json({ error: 'Choose a supported date filter.' });
+
+    const terms = [...new Set(normalizeSearchText(query))];
+    if (!terms.length) return res.status(400).json({ error: 'Enter a search containing letters or numbers.' });
+
+    await connectDatabase();
+    const criteria = { workspaceId: req.user.workspaceId, status: 'Indexed' };
+    if (sourceFilter !== 'all') criteria.source = sourceFilter;
+    const cutoff = dateFilterCutoff(dateFilter);
+    if (cutoff) criteria.indexed = { $gte: cutoff };
+
+    const documents = await Document.find(criteria)
+      .select('id name type source folder indexed author size excerpt +content +contentChunks')
+      .lean();
+    const sourceRecords = await Source.find({ workspaceId: req.user.workspaceId }).select('id name').lean();
+    const sourceNames = new Map(sourceRecords.map((source) => [source.id, source.name]));
+    const queryPhrase = normalizeSearchText(query).join(' ');
+    const matches = [];
+    let searchedPassages = 0;
+
+    for (const document of documents) {
+      let passages;
+      if (Array.isArray(document.contentChunks) && document.contentChunks.some((chunk) => typeof chunk === 'string' && chunk.trim())) {
+        passages = document.contentChunks.filter((chunk) => typeof chunk === 'string' && chunk.trim());
+      } else if (typeof document.content === 'string' && document.content.trim()) {
+        passages = splitContentIntoChunks(document.content);
+      } else if (typeof document.excerpt === 'string' && document.excerpt.trim()) {
+        passages = [document.excerpt.trim()];
+      } else {
+        passages = [];
+      }
+
+      searchedPassages += passages.length;
+      passages.forEach((passage, index) => {
+        const normalizedPassage = normalizeSearchText(passage).join(' ');
+        const passageTerms = normalizeSearchText(passage);
+        const frequencies = new Map();
+        for (const term of passageTerms) frequencies.set(term, (frequencies.get(term) || 0) + 1);
+        const matchedTerms = terms.filter((term) => frequencies.has(term));
+        if (!matchedTerms.length) return;
+
+        const termScore = matchedTerms.reduce((score, term) => score + Math.min(frequencies.get(term), 4), 0);
+        const phraseScore = normalizedPassage.includes(queryPhrase) ? 25 : 0;
+        matches.push({
+          score: matchedTerms.length * 10 + termScore + phraseScore,
+          relevance: Math.round((matchedTerms.length / terms.length) * 100),
+          documentId: document.id,
+          name: document.name,
+          type: document.type,
+          source: document.source,
+          sourceName: sourceNames.get(document.source) || document.source,
+          folder: document.folder,
+          indexed: document.indexed,
+          author: document.author,
+          size: document.size,
+          passage,
+          location: passages.length > 1 ? `Passage ${index + 1}` : 'Stored excerpt',
+          passageIndex: index,
+        });
+      });
+    }
+
+    matches.sort((a, b) => b.score - a.score || String(b.indexed || '').localeCompare(String(a.indexed || '')) || a.documentId.localeCompare(b.documentId) || a.passageIndex - b.passageIndex);
+    const totalMatches = matches.length;
+    const matchedDocuments = new Set(matches.map((match) => match.documentId)).size;
+    const passages = matches.slice(0, 20).map(({ score: _score, passageIndex: _passageIndex, ...match }) => match);
+    const createdAt = new Date();
+    const searchEvent = await SearchEvent.create({
+      workspaceId: req.user.workspaceId,
+      userId: req.user.id,
+      key: `search-${randomUUID()}`,
+      query,
+      sourceFilter,
+      dateFilter,
+      outcome: totalMatches ? 'matched' : 'no_match',
+      resultCount: totalMatches,
+      createdAt,
+    });
+
+    return res.json({
+      data: {
+        query,
+        passages,
+        totalMatches,
+        matchedDocuments,
+        searchedPassages,
+        recentSearch: publicSearchEvent(searchEvent),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/recent-searches', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const records = await SearchEvent.find({ workspaceId: req.user.workspaceId, userId: req.user.id })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(10)
+      .lean();
+    return res.json({ data: records.map(publicSearchEvent), count: records.length });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 function publicStructuredRecord(record, keepKey = false) {
   const data = { ...record };
@@ -261,6 +399,164 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
   });
 }
 
+async function findWorkspaceSource(req) {
+  return Source.findOne({ workspaceId: req.user.workspaceId, key: req.params.id });
+}
+
+function sourceMutationResponse(source, event = null) {
+  return {
+    data: {
+      source: publicStructuredRecord(source.toObject()),
+      ...(event ? { event: publicStructuredRecord(event.toObject(), true) } : {}),
+    },
+  };
+}
+
+app.patch('/api/sources/:id/schedule', async (req, res, next) => {
+  try {
+    const schedule = req.body?.schedule;
+    if (!SOURCE_SCHEDULES.includes(schedule)) return res.status(400).json({ error: 'Choose a supported sync schedule.' });
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    source.schedule = schedule;
+    await source.save();
+    return res.json(sourceMutationResponse(source));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/sources/:id/connect', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    if (source.status === 'syncing') return res.status(409).json({ error: 'Disconnect or finish the current sync before reconnecting.' });
+
+    if (source.id === 'fileserver') {
+      const path = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
+      const authType = req.body?.authType;
+      if (!path || path.length > 512) return res.status(400).json({ error: 'Enter a share path up to 512 characters.' });
+      if (!SOURCE_AUTH_TYPES.includes(authType)) return res.status(400).json({ error: 'Choose a supported authentication type.' });
+      source.path = path;
+      source.locations = [path];
+      source.authType = authType;
+    }
+
+    // This records a simulated state only; no provider API or credentials are used.
+    source.status = 'connected';
+    source.syncProgress = 0;
+    source.isDemo = true;
+    await source.save();
+    return res.json(sourceMutationResponse(source));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/sources/:id/disconnect', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    const now = new Date();
+    await SourceSyncEvent.updateMany(
+      { workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' },
+      { $set: { status: 'cancelled', completedAt: now } },
+    );
+    source.status = 'disconnected';
+    source.syncProgress = 0;
+    source.isDemo = true;
+    await source.save();
+    return res.json(sourceMutationResponse(source));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/sources/:id/sync', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    if (source.status === 'disconnected') return res.status(409).json({ error: 'Connect this source before starting a sync.' });
+
+    let event = await SourceSyncEvent.findOne({ workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' })
+      .sort({ startedAt: -1 });
+    if (!event) {
+      const now = new Date();
+      event = await SourceSyncEvent.create({
+        workspaceId: req.user.workspaceId,
+        key: `sync-${randomUUID()}`,
+        sourceId: source.id,
+        status: 'running',
+        progress: source.status === 'syncing' ? source.syncProgress : 0,
+        simulated: true,
+        startedAt: now,
+        completedAt: null,
+        documentsProcessed: null,
+      });
+    }
+
+    source.status = 'syncing';
+    source.syncProgress = event.progress;
+    source.isDemo = true;
+    await source.save();
+    return res.json(sourceMutationResponse(source, event));
+  } catch (error) {
+    if (error?.code === 11000) {
+      try {
+        await connectDatabase();
+        const source = await findWorkspaceSource(req);
+        const event = source && await SourceSyncEvent.findOne({ workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' }).sort({ startedAt: -1 });
+        if (source && event) {
+          source.status = 'syncing';
+          source.syncProgress = event.progress;
+          source.isDemo = true;
+          await source.save();
+          return res.json(sourceMutationResponse(source, event));
+        }
+      } catch (recoveryError) {
+        return next(recoveryError);
+      }
+    }
+    return next(error);
+  }
+});
+
+app.patch('/api/sources/:id/sync-progress', async (req, res, next) => {
+  try {
+    const progress = req.body?.progress;
+    if (!Number.isInteger(progress) || progress < 0 || progress > 100) {
+      return res.status(400).json({ error: 'Sync progress must be a whole number from 0 to 100.' });
+    }
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    if (source.status !== 'syncing') return res.status(409).json({ error: 'This source is not currently syncing.' });
+    const event = await SourceSyncEvent.findOne({ workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' })
+      .sort({ startedAt: -1 });
+    if (!event) return res.status(409).json({ error: 'The active sync record is unavailable. Start the sync again.' });
+    if (progress < event.progress) return res.status(400).json({ error: 'Sync progress cannot move backwards.' });
+
+    const now = new Date();
+    event.progress = progress;
+    source.syncProgress = progress;
+    source.isDemo = true;
+    if (progress === 100) {
+      event.status = 'completed';
+      event.completedAt = now;
+      source.status = 'connected';
+      source.lastSync = now.toISOString();
+    }
+    await Promise.all([event.save(), source.save()]);
+    return res.json(sourceMutationResponse(source, event));
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.patch('/api/documents/:id/archive', async (req, res, next) => {
   try {
     if (typeof req.body?.archived !== 'boolean') {
@@ -276,18 +572,6 @@ app.patch('/api/documents/:id/archive', async (req, res, next) => {
     document.tags = [...tags];
     await document.save();
     return res.json({ data: publicStructuredRecord(document.toObject()) });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-app.get('/api/workspace', async (req, res, next) => {
-  try {
-    await connectDatabase();
-    const Workspace = modelFor(COLLECTIONS.workspace);
-    const record = await Workspace.findOne({ key: req.user.workspaceId }).lean();
-    if (!record) return res.status(404).json({ error: 'Workspace not found' });
-    return res.json({ data: publicStructuredRecord(record) });
   } catch (error) {
     return next(error);
   }

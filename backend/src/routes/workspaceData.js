@@ -1,0 +1,511 @@
+import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
+import { connectDatabase } from '../config/database.js';
+import { COLLECTIONS } from '../models/collections.js';
+import { Document } from '../models/Document.js';
+import { IngestionRecord } from '../models/IngestionRecord.js';
+import { SearchEvent } from '../models/SearchEvent.js';
+import { Session } from '../models/Session.js';
+import { Source } from '../models/Source.js';
+import { SourceSyncEvent } from '../models/SourceSyncEvent.js';
+import { User, USER_ROLES } from '../models/User.js';
+import { WorkspaceInvitation } from '../models/WorkspaceInvitation.js';
+import { modelFor } from '../models/SeedRecord.js';
+
+const router = Router();
+const TIMEZONES = ['Asia/Kolkata', 'America/New_York', 'Europe/London', 'Asia/Singapore'];
+const DEFAULT_INVITATION_TEAM = 'Strategy';
+const SETTING_DEFAULTS = {
+  language: 'English',
+  ai: {
+    model: 'gpt-4o (Azure OpenAI)', temperature: 0.2, topK: 8,
+    requireCitations: true, showConfidence: true, followUps: true,
+  },
+  notifications: { sync: true, failures: true, shares: false, digest: 'Weekly' },
+  security: { sso: true, mfa: true, timeout: '8 hours', exportAllowed: false },
+};
+const LANGUAGES = ['English', 'French', 'German', 'Spanish'];
+const MODELS = ['gpt-4o (Azure OpenAI)', 'gpt-4o-mini (Azure OpenAI)'];
+const DIGESTS = ['Off', 'Daily', 'Weekly'];
+const TIMEOUTS = ['1 hour', '8 hours', '24 hours'];
+const FALLBACK_SOURCE_NAMES = {
+  sharepoint: 'SharePoint',
+  gdrive: 'Google Drive',
+  fileserver: 'Network File Server',
+  upload: 'Workspace Upload',
+};
+
+function fail(res, status, error) {
+  return res.status(status).json({ error });
+}
+
+function settingsFromPayload(payload) {
+  const candidate = payload?.settings && typeof payload.settings === 'object' ? payload.settings : payload;
+  return {
+    language: LANGUAGES.includes(candidate?.language) ? candidate.language : SETTING_DEFAULTS.language,
+    ai: {
+      ...SETTING_DEFAULTS.ai,
+      ...(candidate?.ai && typeof candidate.ai === 'object' ? candidate.ai : {}),
+    },
+    notifications: {
+      ...SETTING_DEFAULTS.notifications,
+      ...(candidate?.notifications && typeof candidate.notifications === 'object' ? candidate.notifications : {}),
+    },
+    security: {
+      ...SETTING_DEFAULTS.security,
+      ...(candidate?.security && typeof candidate.security === 'object' ? candidate.security : {}),
+    },
+  };
+}
+
+function validateSettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Settings must be an object.';
+  if (!LANGUAGES.includes(value.language)) return 'Choose a supported answer language.';
+  if (!value.ai || !MODELS.includes(value.ai.model)) return 'Choose a supported answer model.';
+  if (typeof value.ai.temperature !== 'number' || value.ai.temperature < 0 || value.ai.temperature > 1) return 'Creativity must be between 0 and 1.';
+  if (!Number.isInteger(value.ai.topK) || value.ai.topK < 3 || value.ai.topK > 20) return 'Passage count must be between 3 and 20.';
+  for (const key of ['requireCitations', 'showConfidence', 'followUps']) {
+    if (typeof value.ai[key] !== 'boolean') return 'Answer behavior values must be true or false.';
+  }
+  for (const key of ['sync', 'failures', 'shares']) {
+    if (typeof value.notifications?.[key] !== 'boolean') return 'Notification values must be true or false.';
+  }
+  if (!DIGESTS.includes(value.notifications?.digest)) return 'Choose a supported email digest.';
+  for (const key of ['sso', 'mfa', 'exportAllowed']) {
+    if (typeof value.security?.[key] !== 'boolean') return 'Security preference values must be true or false.';
+  }
+  if (!TIMEOUTS.includes(value.security?.timeout)) return 'Choose a supported session timeout.';
+  return null;
+}
+
+function bucketedRange(range) {
+  const days = range === '7D' ? 7 : range === '30D' ? 30 : 90;
+  const count = range === '7D' ? 7 : range === '30D' ? 8 : 9;
+  const end = new Date();
+  const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
+  const width = (end.getTime() - start.getTime()) / count;
+  const buckets = Array.from({ length: count }, (_, index) => {
+    const from = new Date(start.getTime() + index * width);
+    return {
+      from,
+      to: new Date(start.getTime() + (index + 1) * width),
+      label: range === '7D'
+        ? from.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+        : from.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+      Indexed: 0,
+      Failed: 0,
+      docs: 0,
+      searches: 0,
+      answered: 0,
+      Completed: 0,
+      Running: 0,
+      SyncFailed: 0,
+      Cancelled: 0,
+    };
+  });
+  const indexFor = (date) => Math.max(0, Math.min(count - 1, Math.floor((date.getTime() - start.getTime()) / width)));
+  return { start, end, buckets, indexFor };
+}
+
+router.get('/analytics', async (req, res, next) => {
+  try {
+    const range = typeof req.query.range === 'string' ? req.query.range : '30D';
+    if (!['7D', '30D', '90D'].includes(range)) return fail(res, 400, 'Choose a supported analytics time range.');
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const { start, buckets, indexFor } = bucketedRange(range);
+    const [ingestions, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents] = await Promise.all([
+      IngestionRecord.find({ workspaceId }).select('documentId statusHistory').lean(),
+      SearchEvent.find({ workspaceId, createdAt: { $gte: start } }).select('outcome createdAt').lean(),
+      SourceSyncEvent.find({ workspaceId, startedAt: { $gte: start } }).select('status startedAt').lean(),
+      Document.find({ workspaceId, status: 'Indexed' }).select('source chunks').lean(),
+      Document.countDocuments({ workspaceId, status: 'Indexed' }),
+      Document.countDocuments({ workspaceId, status: 'Failed' }),
+      Source.find({ workspaceId }).select('id name').lean(),
+      SearchEvent.countDocuments({ workspaceId }),
+    ]);
+
+    const ingestionBuckets = buckets.map(() => ({ Indexed: new Set(), Failed: new Set() }));
+    let hasIngestionTimestamps = false;
+    let hasDocumentIngestionTimestamps = false;
+    for (const record of ingestions) {
+      const firstStatus = record.statusHistory?.[0];
+      const ingestedAt = firstStatus ? new Date(firstStatus.changedAt) : null;
+      if (ingestedAt && !Number.isNaN(ingestedAt.getTime())) {
+        hasDocumentIngestionTimestamps = true;
+        if (ingestedAt >= start) buckets[indexFor(ingestedAt)].docs += 1;
+      }
+      for (const item of record.statusHistory || []) {
+        const changedAt = new Date(item.changedAt);
+        if (Number.isNaN(changedAt.getTime())) continue;
+        hasIngestionTimestamps = true;
+        if (changedAt < start || !['Indexed', 'Failed'].includes(item.status)) continue;
+        ingestionBuckets[indexFor(changedAt)][item.status].add(record.documentId);
+      }
+    }
+    ingestionBuckets.forEach((counts, index) => {
+      buckets[index].Indexed = counts.Indexed.size;
+      buckets[index].Failed = counts.Failed.size;
+    });
+    for (const search of searches) {
+      const bucket = buckets[indexFor(new Date(search.createdAt))];
+      bucket.searches += 1;
+      if (search.outcome === 'matched') bucket.answered += 1;
+    }
+    for (const event of syncEvents) {
+      const bucket = buckets[indexFor(new Date(event.startedAt))];
+      if (event.status === 'completed') bucket.Completed += 1;
+      if (event.status === 'failed') bucket.SyncFailed += 1;
+      if (event.status === 'running') bucket.Running += 1;
+      if (event.status === 'cancelled') bucket.Cancelled += 1;
+    }
+
+    const sourceNames = new Map(sourceRecords.map((source) => [source.id, source.name]));
+    const sourceCounts = new Map();
+    for (const document of indexedDocs) {
+      const sourceId = document.source || 'Unknown';
+      const sourceName = sourceNames.get(sourceId) || FALLBACK_SOURCE_NAMES[sourceId] || sourceId;
+      sourceCounts.set(sourceName, (sourceCounts.get(sourceName) || 0) + 1);
+    }
+    const totalSourceDocs = indexedDocs.length;
+    const indexedChunkCountsComplete = totalSourceDocs > 0 && indexedDocs.every((document) => Number.isFinite(document.chunks) && document.chunks >= 0);
+    const totalIndexedChunks = indexedChunkCountsComplete
+      ? indexedDocs.reduce((total, document) => total + document.chunks, 0)
+      : null;
+    const sourceEntries = [...sourceCounts.entries()];
+    const sourceShares = sourceEntries.map(([, count]) => totalSourceDocs ? count * 100 / totalSourceDocs : 0);
+    const roundedSourceShares = sourceShares.map(Math.floor);
+    let remainingShare = totalSourceDocs ? 100 - roundedSourceShares.reduce((total, value) => total + value, 0) : 0;
+    const remainderOrder = sourceShares
+      .map((share, index) => ({ index, remainder: share - roundedSourceShares[index] }))
+      .sort((left, right) => right.remainder - left.remainder || left.index - right.index);
+    for (let index = 0; index < remainingShare; index += 1) {
+      roundedSourceShares[remainderOrder[index].index] += 1;
+    }
+    const sourceDistribution = sourceEntries.map(([source, count], index) => ({
+      name: source,
+      count,
+      value: roundedSourceShares[index],
+      tone: ['brand', 'soft', 'softer', 'warn'][index % 4],
+    }));
+
+    return res.json({ data: {
+      range,
+      summary: {
+        documentsIngested: buckets.reduce((total, bucket) => total + bucket.docs, 0),
+        queries: searches.length,
+        queriesAnswered: searches.filter((event) => event.outcome === 'matched').length,
+        indexedChunks: totalIndexedChunks,
+        indexedDocuments: indexedCounts,
+        failedDocuments: failedCount,
+        searches: searches.length,
+        matchedSearches: searches.filter((event) => event.outcome === 'matched').length,
+        syncRuns: syncEvents.length,
+        completedSyncRuns: syncEvents.filter((event) => event.status === 'completed').length,
+      },
+      documentIngestion: buckets.map(({ label, docs }) => ({ label, docs })),
+      ingestion: buckets.map(({ label, Indexed, Failed }) => ({ label, Indexed, Failed })),
+      searches: buckets.map(({ label, searches: count }) => ({ label, searches: count })),
+      retrievalActivity: buckets.map(({ label, answered }) => ({ label, queries: answered })),
+      syncs: buckets.map(({ label, Completed, SyncFailed, Running, Cancelled }) => ({ label, Completed, Failed: SyncFailed, Running, Cancelled })),
+      sourceDistribution,
+      availability: {
+        documentIngestion: hasDocumentIngestionTimestamps,
+        indexedChunks: indexedChunkCountsComplete,
+        ingestion: hasIngestionTimestamps,
+        searches: totalSearchEvents > 0,
+        answeredSearches: totalSearchEvents > 0,
+        syncs: syncEvents.length > 0,
+        sources: totalSourceDocs > 0,
+        answerAccuracy: false,
+        retrievalLatency: false,
+        retrievedCategories: false,
+      },
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+function publicMember(user) {
+  return {
+    id: String(user._id), name: user.name, email: user.email, role: user.role,
+    team: user.team || '—', status: 'Active', last: user.lastLoginAt || null,
+  };
+}
+
+function publicInvitation(invitation) {
+  const name = invitation.email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return {
+    id: String(invitation._id), invitationId: String(invitation._id), name,
+    email: invitation.email, role: invitation.role, team: invitation.team?.trim() || 'Unassigned', status: 'Invited', last: null,
+  };
+}
+
+router.get('/team', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const [users, invitations] = await Promise.all([
+      User.find({ workspaceId: req.user.workspaceId, isActive: true }).select('_id name email role team lastLoginAt').sort({ name: 1 }).lean(),
+      WorkspaceInvitation.find({ workspaceId: req.user.workspaceId, status: 'pending' }).sort({ createdAt: 1 }).lean(),
+    ]);
+    const data = [...users.map(publicMember), ...invitations.map(publicInvitation)];
+    return res.json({ data, count: data.length });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/team/invitations', async (req, res, next) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const role = typeof req.body?.role === 'string' ? req.body.role : 'member';
+    if (email.length > 254 || !/^\S+@\S+\.\S+$/.test(email)) return fail(res, 400, 'Enter a valid work email.');
+    if (!USER_ROLES.includes(role)) return fail(res, 400, 'Choose a supported role label.');
+    await connectDatabase();
+    const currentUser = await User.findOne({ email }).select('_id').lean();
+    if (currentUser) return fail(res, 409, 'This email already belongs to an account.');
+    const existing = await WorkspaceInvitation.findOne({ workspaceId: req.user.workspaceId, email, status: 'pending' });
+    if (existing) return fail(res, 409, 'A pending invitation already exists for this email.');
+    const invitation = await WorkspaceInvitation.create({
+      workspaceId: req.user.workspaceId,
+      key: `invitation-${randomUUID()}`,
+      email,
+      team: DEFAULT_INVITATION_TEAM,
+      role,
+      invitedBy: req.user.id,
+    });
+    return res.status(201).json({ data: publicInvitation(invitation) });
+  } catch (error) {
+    if (error?.code === 11000) return fail(res, 409, 'A pending invitation already exists for this email.');
+    return next(error);
+  }
+});
+
+router.delete('/team/invitations/:id', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Invitation not found.');
+    const invitation = await WorkspaceInvitation.findOneAndUpdate(
+      { _id: req.params.id, workspaceId: req.user.workspaceId, status: 'pending' },
+      { $set: { status: 'revoked' } },
+      { new: true },
+    );
+    if (!invitation) return fail(res, 404, 'Invitation not found.');
+    return res.json({ data: publicInvitation(invitation) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/team/invitations/:id', async (req, res, next) => {
+  try {
+    if (!USER_ROLES.includes(req.body?.role)) return fail(res, 400, 'Choose a supported role label.');
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Invitation not found.');
+    await connectDatabase();
+    const invitation = await WorkspaceInvitation.findOneAndUpdate(
+      { _id: req.params.id, workspaceId: req.user.workspaceId, status: 'pending' },
+      { $set: { role: req.body.role } },
+      { new: true, runValidators: true },
+    );
+    if (!invitation) return fail(res, 404, 'Invitation not found.');
+    return res.json({ data: publicInvitation(invitation) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/team/:id', async (req, res, next) => {
+  try {
+    if (!USER_ROLES.includes(req.body?.role)) return fail(res, 400, 'Choose a supported role label.');
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Team member not found.');
+    await connectDatabase();
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.id, workspaceId: req.user.workspaceId, isActive: true },
+      { $set: { role: req.body.role } },
+      { new: true, runValidators: true },
+    ).select('_id name email role team lastLoginAt').lean();
+    if (!user) return fail(res, 404, 'Team member not found.');
+    return res.json({ data: publicMember(user) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete('/team/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Team member not found.');
+    await connectDatabase();
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.id, workspaceId: req.user.workspaceId, isActive: true },
+      { $set: { isActive: false } },
+      { new: true },
+    ).select('_id name email role team lastLoginAt').lean();
+    if (!user) return fail(res, 404, 'Team member not found.');
+    await Session.deleteMany({ userId: user._id });
+    return res.json({ data: publicMember(user) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/activity', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const [searches, syncs, ingestions] = await Promise.all([
+      SearchEvent.find({ workspaceId }).sort({ createdAt: -1 }).limit(30).select('userId query createdAt').lean(),
+      SourceSyncEvent.find({ workspaceId }).sort({ startedAt: -1 }).limit(30).select('sourceId status startedAt completedAt').lean(),
+      IngestionRecord.find({ workspaceId }).sort({ updatedAt: -1 }).limit(30).select('documentId statusHistory').lean(),
+    ]);
+    const userIds = [...new Set(searches.map((event) => String(event.userId)).filter((id) => mongoose.isValidObjectId(id)))];
+    const documentIds = [...new Set(ingestions.map((record) => record.documentId))];
+    const sourceIds = [...new Set(syncs.map((event) => event.sourceId))];
+    const [users, documents, sources] = await Promise.all([
+      userIds.length ? User.find({ _id: { $in: userIds } }).select('_id name').lean() : [],
+      documentIds.length ? Document.find({ workspaceId, id: { $in: documentIds } }).select('id name').lean() : [],
+      sourceIds.length ? Source.find({ workspaceId, id: { $in: sourceIds } }).select('id name').lean() : [],
+    ]);
+    const userNames = new Map(users.map((user) => [String(user._id), user.name]));
+    const documentNames = new Map(documents.map((document) => [document.id, document.name]));
+    const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
+    const events = [];
+    for (const event of searches) events.push({
+      kind: 'search', who: userNames.get(String(event.userId)) || 'Workspace member',
+      what: `searched “${event.query}”`, createdAt: event.createdAt,
+    });
+    for (const event of syncs) events.push({
+      kind: 'sync', who: 'Source service',
+      what: `${sourceNames.get(event.sourceId) || event.sourceId} sync ${event.status}`,
+      createdAt: event.completedAt || event.startedAt,
+    });
+    for (const record of ingestions) {
+      for (const item of record.statusHistory || []) {
+        if (!['Indexed', 'Failed'].includes(item.status)) continue;
+        events.push({
+          kind: 'upload', who: 'Document processing',
+          what: `${item.status.toLowerCase()} “${documentNames.get(record.documentId) || record.documentId}”`,
+          createdAt: item.changedAt,
+        });
+      }
+    }
+    events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return res.json({ data: events.slice(0, 12), count: Math.min(events.length, 12) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/profile', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const user = await User.findOne({ _id: req.user.id, workspaceId: req.user.workspaceId }).select('_id name email role title timezone team').lean();
+    if (!user) return fail(res, 404, 'Profile not found.');
+    return res.json({ data: {
+      id: String(user._id), name: user.name, email: user.email, role: user.role,
+      title: user.title || '', timezone: user.timezone || 'America/New_York', team: user.team || '',
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/profile', async (req, res, next) => {
+  try {
+    const updates = {};
+    if (Object.hasOwn(req.body || {}, 'name')) {
+      const value = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (value.length < 2 || value.length > 120) return fail(res, 400, 'Name must be between 2 and 120 characters.');
+      updates.name = value;
+    }
+    if (Object.hasOwn(req.body || {}, 'email')) {
+      const value = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (value.length > 254 || !/^\S+@\S+\.\S+$/.test(value)) return fail(res, 400, 'Enter a valid email address.');
+      updates.email = value;
+    }
+    if (Object.hasOwn(req.body || {}, 'title')) {
+      if (typeof req.body.title !== 'string' || req.body.title.trim().length > 120) return fail(res, 400, 'Job title must be 120 characters or fewer.');
+      updates.title = req.body.title.trim();
+    }
+    if (Object.hasOwn(req.body || {}, 'timezone')) {
+      if (!TIMEZONES.includes(req.body.timezone)) return fail(res, 400, 'Choose a supported time zone.');
+      updates.timezone = req.body.timezone;
+    }
+    if (!Object.keys(updates).length) return fail(res, 400, 'Change at least one profile field.');
+    await connectDatabase();
+    const user = await User.findOneAndUpdate(
+      { _id: req.user.id, workspaceId: req.user.workspaceId },
+      { $set: updates },
+      { new: true, runValidators: true },
+    ).select('_id name email role title timezone team').lean();
+    if (!user) return fail(res, 404, 'Profile not found.');
+    return res.json({ data: {
+      id: String(user._id), name: user.name, email: user.email, role: user.role,
+      title: user.title || '', timezone: user.timezone || 'America/New_York', team: user.team || '',
+    } });
+  } catch (error) {
+    if (error?.code === 11000) return fail(res, 409, 'That email address is already in use.');
+    return next(error);
+  }
+});
+
+router.get('/workspace', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const Workspace = modelFor(COLLECTIONS.workspace);
+    const record = await Workspace.findOne({ key: req.user.workspaceId }).lean();
+    if (!record) return fail(res, 404, 'Workspace not found.');
+    return res.json({ data: record });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/workspace', async (req, res, next) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (name.length < 2 || name.length > 160) return fail(res, 400, 'Workspace name must be between 2 and 160 characters.');
+    await connectDatabase();
+    const Workspace = modelFor(COLLECTIONS.workspace);
+    const record = await Workspace.findOneAndUpdate(
+      { key: req.user.workspaceId }, { $set: { name } }, { new: true, runValidators: true },
+    ).lean();
+    if (!record) return fail(res, 404, 'Workspace not found.');
+    return res.json({ data: record });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/settings', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const Settings = modelFor(COLLECTIONS.settings);
+    const record = await Settings.findOne({ workspaceId: req.user.workspaceId }).lean();
+    return res.json({ data: settingsFromPayload(record?.payload) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch('/settings', async (req, res, next) => {
+  try {
+    const error = validateSettings(req.body);
+    if (error) return fail(res, 400, error);
+    await connectDatabase();
+    const Settings = modelFor(COLLECTIONS.settings);
+    const previous = await Settings.findOne({ workspaceId: req.user.workspaceId }).select('key').lean();
+    const key = previous?.key || 'workspace-settings';
+    const record = await Settings.findOneAndUpdate(
+      { workspaceId: req.user.workspaceId, key },
+      { $set: { payload: req.body } },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+    ).lean();
+    return res.json({ data: settingsFromPayload(record.payload) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+export default router;
