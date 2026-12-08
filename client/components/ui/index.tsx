@@ -147,6 +147,7 @@ export const SOURCE_META: Record<SourceId, { icon: typeof Cloud; tint: string; f
   sharepoint: { icon: Building2, tint: 'bg-brand-50', fg: 'text-brand-600' },
   gdrive: { icon: Cloud, tint: 'bg-ok-50', fg: 'text-ok' },
   fileserver: { icon: Server, tint: 'bg-line-soft', fg: 'text-ink-2' },
+  upload: { icon: Cloud, tint: 'bg-brand-50', fg: 'text-brand-600' },
 }
 
 export function SourceIcon({ id, size = 40 }: { id: SourceId; size?: number }) {

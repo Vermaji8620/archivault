@@ -1,4 +1,5 @@
 import './config/env.js';
+import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -6,9 +7,12 @@ import { connectDatabase } from './config/database.js';
 import authRouter from './routes/auth.js';
 import { requireAuth, requireTrustedMutationOrigin } from './middleware/requireAuth.js';
 import { COLLECTIONS } from './models/collections.js';
+import { DOCUMENT_TYPES, Document } from './models/Document.js';
+import { IngestionRecord } from './models/IngestionRecord.js';
 import { modelFor } from './models/SeedRecord.js';
 
 const app = express();
+const MAX_INGESTION_TEXT_BYTES = 128 * 1024;
 const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:3000')
   .split(',').map((origin) => origin.trim()).filter(Boolean);
 
@@ -78,11 +82,35 @@ function publicStructuredRecord(record, keepKey = false) {
   delete data.createdAt;
   delete data.payload;
   delete data.auth;
+  delete data.content;
+  delete data.contentChunks;
   if (!keepKey) {
     delete data.key;
     delete data.updatedAt;
   }
   return data;
+}
+
+function splitContentIntoChunks(content) {
+  const chunks = [];
+  let start = 0;
+  while (start < content.length) {
+    let end = Math.min(start + 1200, content.length);
+    if (end < content.length) {
+      const boundary = content.lastIndexOf(' ', end);
+      if (boundary > start + 600) end = boundary;
+    }
+    const chunk = content.slice(start, end).trim();
+    if (chunk) chunks.push(chunk);
+    start = end;
+    while (/\s/.test(content[start] || '') && start < content.length) start += 1;
+  }
+  return chunks;
+}
+
+function formatFileSize(bytes) {
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1_000))} KB`;
 }
 
 for (const { route, collection, idField, filters, keepKey = false } of structuredEndpoints) {
@@ -116,6 +144,131 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
   });
 }
 
+// Uploads are stored in the workspace database. Plain text is indexed in this
+// sample workflow; other recognized formats are saved as failed jobs until an
+// extractor is configured for them.
+app.post('/api/ingestion', async (req, res, next) => {
+  let document;
+  let ingestion;
+  try {
+    await connectDatabase();
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const originalName = typeof body.name === 'string' ? body.name.split(/[\\/]/).pop().trim() : '';
+    const name = originalName.replace(/\.[^.]+$/, '').trim();
+    const type = typeof body.type === 'string' ? body.type.toUpperCase() : '';
+    const folder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : 'Engagements';
+    const sizeBytes = Number(body.sizeBytes);
+    const content = typeof body.content === 'string' ? body.content : '';
+
+    if (!name || name.length > 180) return res.status(400).json({ error: 'A document name up to 180 characters is required.' });
+    if (!DOCUMENT_TYPES.includes(type)) return res.status(400).json({ error: 'This file type is not supported.' });
+    if (folder.length > 120) return res.status(400).json({ error: 'Folder names must be 120 characters or fewer.' });
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0 || sizeBytes > 100 * 1024 * 1024) {
+      return res.status(400).json({ error: 'The document size is invalid or exceeds 100 MB.' });
+    }
+    const textTooLarge = type === 'TXT'
+      && (sizeBytes > MAX_INGESTION_TEXT_BYTES || Buffer.byteLength(content, 'utf8') > MAX_INGESTION_TEXT_BYTES);
+
+    const id = `upload-${randomUUID()}`;
+    const now = new Date().toISOString();
+    const statusMessage = type !== 'TXT'
+      ? 'Only plain-text files can be extracted in this sample workflow; no file content was stored.'
+      : textTooLarge
+        ? 'Text files must be 128 KB or smaller for this sample workflow.'
+        : !content.trim()
+        ? 'The text file is empty, so it could not be indexed.'
+        : null;
+
+    document = await Document.create({
+      key: id,
+      id,
+      name,
+      type,
+      source: 'upload',
+      folder,
+      indexed: null,
+      status: 'Queued',
+      size: formatFileSize(sizeBytes),
+      pages: 0,
+      chunks: 0,
+      author: req.user?.name || 'Workspace member',
+      tags: ['recent'],
+      excerpt: statusMessage || 'Waiting for text extraction.',
+    });
+
+    try {
+      ingestion = await IngestionRecord.create({
+        key: `ingest-${id}`,
+        documentId: id,
+        sourceId: 'upload',
+        status: 'Queued',
+        updatedAt: now,
+        pages: 0,
+        chunks: 0,
+        error: null,
+      });
+    } catch (error) {
+      await Document.deleteOne({ key: id });
+      throw error;
+    }
+
+    try {
+      document.status = 'Processing';
+      ingestion.status = 'Processing';
+      ingestion.updatedAt = new Date().toISOString();
+      await Promise.all([document.save(), ingestion.save()]);
+
+      if (statusMessage) {
+        document.status = 'Failed';
+        document.excerpt = statusMessage;
+        ingestion.status = 'Failed';
+        ingestion.error = statusMessage;
+        ingestion.updatedAt = new Date().toISOString();
+      } else {
+        const normalizedContent = content.replace(/\r\n?/g, '\n').trim();
+        const contentChunks = splitContentIntoChunks(normalizedContent);
+        document.status = 'Indexed';
+        document.indexed = new Date().toISOString().slice(0, 10);
+        document.pages = 1;
+        document.chunks = contentChunks.length;
+        document.excerpt = normalizedContent.slice(0, 500);
+        document.content = normalizedContent;
+        document.contentChunks = contentChunks;
+        ingestion.status = 'Indexed';
+        ingestion.pages = 1;
+        ingestion.chunks = contentChunks.length;
+        ingestion.error = null;
+        ingestion.updatedAt = new Date().toISOString();
+      }
+
+      await Promise.all([document.save(), ingestion.save()]);
+    } catch (error) {
+      const failure = 'Indexing could not be completed. Please retry this upload.';
+      document.status = 'Failed';
+      document.excerpt = failure;
+      document.content = undefined;
+      document.contentChunks = undefined;
+      ingestion.status = 'Failed';
+      ingestion.error = failure;
+      ingestion.updatedAt = new Date().toISOString();
+      try {
+        await Promise.all([document.save(), ingestion.save()]);
+      } catch {
+        return next(error);
+      }
+    }
+    return res.status(201).json({
+      data: {
+        document: publicStructuredRecord(document.toObject()),
+        ingestion: publicStructuredRecord(ingestion.toObject(), true),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 for (const [route, collection] of endpointCollections) {
   app.get(route, async (_req, res, next) => {
     try {
@@ -132,7 +285,7 @@ for (const [route, collection] of endpointCollections) {
 app.use((req, res) => res.status(404).json({ error: 'Route not found', path: req.path }));
 
 app.use((error, _req, res, _next) => {
-  const status = Number(error.statusCode) || (error.message?.includes('CORS') ? 403 : 503);
+  const status = Number(error.statusCode || error.status) || (error.message?.includes('CORS') ? 403 : 503);
   const message = status === 503
     ? 'Backend dependency unavailable. Check the database connection and try again.'
     : error.message;

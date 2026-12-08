@@ -10,7 +10,7 @@ import type { SourceId } from '../../lib/data'
 import { ease, listVariants } from '../../lib/motion'
 
 type Status = 'connected' | 'syncing' | 'disconnected' | 'connecting'
-const SOURCE_DISPLAY_ORDER: Record<SourceId, number> = { sharepoint: 0, gdrive: 1, fileserver: 2 }
+const SOURCE_DISPLAY_ORDER: Record<SourceId, number> = { sharepoint: 0, gdrive: 1, fileserver: 2, upload: 3 }
 
 interface Src {
   id: SourceId

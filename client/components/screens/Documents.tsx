@@ -14,7 +14,7 @@ import { ease, fadeUp, listVariants } from '../../lib/motion'
 
 type Tab = 'all' | 'recent' | 'shared' | 'archived'
 type SortKey = 'name' | 'type' | 'source' | 'indexed' | 'status'
-type Upload = { id: string; name: string; size: string; progress: number }
+type Upload = { id: string; name: string; size: string; progress: number; status: 'Uploading' | 'Indexed' | 'Failed'; error?: string }
 type ApiDocument = Omit<Doc, 'indexed' | 'size' | 'pages' | 'chunks' | 'author' | 'excerpt' | 'tags'> & {
   indexed?: string | null
   size?: string | null
@@ -23,6 +23,13 @@ type ApiDocument = Omit<Doc, 'indexed' | 'size' | 'pages' | 'chunks' | 'author' 
   author?: string | null
   excerpt?: string | null
   tags?: Doc['tags'] | null
+}
+
+type IngestionResponse = {
+  data: {
+    document: ApiDocument
+    ingestion: { status: Doc['status']; error?: string | null }
+  }
 }
 
 const COLLECTIONS = [
@@ -37,9 +44,9 @@ function inTab(d: Doc, t: Tab) {
   return d.tags.includes(t)
 }
 
-function extType(name: string): DocType {
+function extType(name: string): DocType | null {
   const e = name.split('.').pop()?.toUpperCase()
-  return e === 'DOCX' || e === 'PPTX' || e === 'XLSX' ? e : 'PDF'
+  return e === 'TXT' || e === 'PDF' || e === 'DOCX' || e === 'PPTX' || e === 'XLSX' ? e : null
 }
 
 function normalizeDocument(document: ApiDocument): Doc {
@@ -126,25 +133,37 @@ export default function Documents() {
     toast(arch ? `Restored “${d.name}”` : `Archived “${d.name}”`)
   }
 
-  const addFiles = (files: FileList | null) => {
+  const addFiles = async (files: FileList | null) => {
     if (!files?.length) return
     const list = Array.from(files).slice(0, 8)
-    const items = list.map((f, i) => ({ id: 'u' + Date.now() + i, name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB', progress: 0 }))
+    const items = list.map((f, i) => ({ id: `upload-${Date.now()}-${i}`, name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB', progress: 8, status: 'Uploading' as const }))
     setUploads((u) => [...items, ...u])
-    items.forEach((it, idx) => {
-      let p = 0
-      const tick = () => {
-        p = Math.min(100, p + 8 + Math.random() * 18)
-        setUploads((u) => u.map((x) => (x.id === it.id ? { ...x, progress: p } : x)))
-        if (p < 100) setTimeout(tick, 160)
-        else {
-          const today = new Date()
-          const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-          setDocs((d) => [{ id: it.id, name: it.name.replace(/\.[^.]+$/, ''), type: extType(it.name), source: 'sharepoint', folder: folder ?? 'Engagements', indexed: iso, status: 'Queued', size: it.size, pages: 0, chunks: 0, author: 'You', tags: ['recent'], excerpt: 'Waiting in the queue for content extraction.' }, ...d])
-        }
+    await Promise.all(list.map(async (file, index) => {
+      const item = items[index]
+      const updateUpload = (patch: Partial<Upload>) => setUploads((current) => current.map((upload) => upload.id === item.id ? { ...upload, ...patch } : upload))
+      try {
+        const fileType = extType(file.name)
+        if (!fileType) throw new Error('Choose a TXT, PDF, DOCX, PPTX or XLSX file.')
+        const content = fileType === 'TXT' && file.size <= 128 * 1024 ? await file.text() : null
+        updateUpload({ progress: 55 })
+
+        const result = await apiRequest<IngestionResponse>('/api/ingestion', {
+          method: 'POST',
+          body: JSON.stringify({ name: file.name, type: fileType, folder: folder ?? 'Engagements', sizeBytes: file.size, content }),
+        })
+        const saved = normalizeDocument(result.data.document)
+        const failed = result.data.ingestion.status === 'Failed'
+        setDocs((current) => [saved, ...current.filter((document) => document.id !== saved.id)])
+        updateUpload({
+          progress: 100,
+          status: failed ? 'Failed' : 'Indexed',
+          error: failed ? result.data.ingestion.error || saved.excerpt || 'The document could not be indexed.' : undefined,
+        })
+      } catch (error) {
+        updateUpload({ progress: 100, status: 'Failed', error: error instanceof Error ? error.message : 'The document could not be saved.' })
       }
-      setTimeout(tick, 200 + idx * 150)
-    })
+    }))
+    await loadData()
   }
 
   const onDrop = (e: DragEvent) => {
@@ -215,8 +234,8 @@ export default function Documents() {
               <input id="doc-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or author…" className="input pl-10" />
             </div>
             {[
-              { id: 'f-src', label: 'Data source', v: src, set: setSrc, opts: [['all', 'All sources'], ['sharepoint', 'SharePoint'], ['gdrive', 'Google Drive']] },
-              { id: 'f-type', label: 'File type', v: type, set: setType, opts: [['all', 'All types'], ['PDF', 'PDF'], ['DOCX', 'DOCX'], ['PPTX', 'PPTX'], ['XLSX', 'XLSX']] },
+              { id: 'f-src', label: 'Data source', v: src, set: setSrc, opts: [['all', 'All sources'], ['sharepoint', 'SharePoint'], ['gdrive', 'Google Drive'], ['upload', 'Workspace Upload']] },
+              { id: 'f-type', label: 'File type', v: type, set: setType, opts: [['all', 'All types'], ['PDF', 'PDF'], ['DOCX', 'DOCX'], ['PPTX', 'PPTX'], ['XLSX', 'XLSX'], ['TXT', 'TXT']] },
               { id: 'f-status', label: 'Status', v: status, set: setStatus, opts: [['all', 'Any status'], ['Indexed', 'Indexed'], ['Processing', 'Processing'], ['Queued', 'Queued'], ['Failed', 'Failed']] },
             ].map((f) => (
               <div key={f.id} className="flex-[1_1_150px]">
@@ -322,7 +341,7 @@ export default function Documents() {
         </Card>
       </div>
 
-      <p className="text-xs text-ink-muted">Documents and folders are loaded from your workspace database. Uploads and archive changes are browser-only demos and are not saved to the server.</p>
+      <p className="text-xs text-ink-muted">Documents and upload statuses are saved in the workspace database. Text files are indexed in this sample workflow; PDF and Office extractors and archive persistence are not configured.</p>
 
       {/* Preview drawer */}
       <AnimatePresence>
@@ -389,9 +408,9 @@ export default function Documents() {
         >
           <motion.span animate={{ y: drag ? -4 : 0, scale: drag ? 1.08 : 1 }} className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface text-brand shadow-card"><UploadCloud size={26} /></motion.span>
           <p className="text-[15px] font-semibold">Drag files here, or browse</p>
-          <p className="text-[13px] text-ink-muted">PDF, DOCX, PPTX or XLSX. Files go through extraction, chunking and embedding before they are searchable.</p>
+          <p className="text-[13px] text-ink-muted">Plain text files up to 128 KB are stored and indexed. PDF, DOCX, PPTX and XLSX attempts are recorded as failed; their file bytes are not stored until extractors are added.</p>
           <button className="btn-primary mt-1" onClick={() => fileRef.current?.click()}>Browse files</button>
-          <input ref={fileRef} type="file" multiple accept=".pdf,.docx,.pptx,.xlsx" className="sr-only" onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+          <input ref={fileRef} type="file" multiple accept=".txt,.pdf,.docx,.pptx,.xlsx" className="sr-only" onChange={(e) => { void addFiles(e.target.files); e.target.value = '' }} />
         </div>
         <AnimatePresence initial={false}>
           {uploads.length > 0 && (
@@ -400,15 +419,16 @@ export default function Documents() {
                 <motion.li key={u.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-line p-3.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span className="truncate font-medium">{u.name}</span>
-                    <span className="flex-none text-xs text-ink-muted">{u.progress >= 100 ? <Pill tone="neutral" dot>Queued for indexing</Pill> : `${Math.round(u.progress)}% · ${u.size}`}</span>
+                    <span className="flex-none text-xs text-ink-muted">{u.status === 'Uploading' ? `${u.size} · Saving` : <Pill tone={u.status === 'Indexed' ? 'ok' : 'warn'} dot>{u.status}</Pill>}</span>
                   </div>
-                  <Progress value={u.progress} className="mt-2.5" tone={u.progress >= 100 ? 'ok' : 'brand'} />
+                  <Progress value={u.progress} className="mt-2.5" tone={u.status === 'Failed' ? 'warn' : u.status === 'Indexed' ? 'ok' : 'brand'} />
+                  {u.error && <p className="mt-2 text-xs text-warn">{u.error}</p>}
                 </motion.li>
               ))}
             </motion.ul>
           )}
         </AnimatePresence>
-        <p className="mt-4 text-xs text-ink-muted">Demo only: files stay in this browser tab and are not uploaded or indexed.</p>
+        <p className="mt-4 text-xs text-ink-muted">Indexed text is stored privately with the document record for the upcoming document-grounded search integration.</p>
       </Modal>
     </div>
   )

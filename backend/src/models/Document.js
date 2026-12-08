@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { COLLECTIONS } from './collections.js';
 
 export const DOCUMENT_STATUSES = ['Indexed', 'Processing', 'Failed', 'Queued'];
-export const DOCUMENT_TYPES = ['PDF', 'DOCX', 'XLSX', 'PPTX'];
+export const DOCUMENT_TYPES = ['PDF', 'DOCX', 'XLSX', 'PPTX', 'TXT'];
 
 const documentSchema = new mongoose.Schema({
   // `key` is the stable seed/upsert key; for documents it matches `id`.
@@ -20,6 +20,9 @@ const documentSchema = new mongoose.Schema({
   author: { type: String, default: null },
   tags: { type: [String], default: [] },
   excerpt: { type: String, default: null },
+  // Extracted text is private and available only to trusted indexing/search code.
+  content: { type: String, select: false, default: undefined },
+  contentChunks: { type: [String], select: false, default: undefined },
   // Used only to upgrade records created by the original generic seed model.
   payload: { type: mongoose.Schema.Types.Mixed, select: false },
 }, {
