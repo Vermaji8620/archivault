@@ -221,7 +221,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        eyebrow={<Pill tone="brand" dot className="mb-4 border border-brand-100 bg-surface">Workspace metrics · from database records</Pill>}
+        eyebrow={<Pill tone="brand" dot className="mb-4 border border-brand-100 bg-surface">Pilot workspace · charts use data from database</Pill>}
         title={`${greeting()}, ${USER.first}`}
         subtitle={<>Welcome back to ArchiVault. Here's a quick overview of your organization's knowledge activity.</>}
         actions={
@@ -247,12 +247,12 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
 
       <motion.section variants={listVariants} aria-label="Key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi icon={<FileStack size={18} />} label="Total Documents Indexed" value={loading ? '—' : documentsError ? 'Unavailable' : indexedDocuments.length.toLocaleString('en-US')}>
-          {loading ? 'Loading workspace metrics…' : documentsError ? 'Document metrics unavailable' : !indexedDatesComplete ? 'Monthly indexed count unavailable' : <><span className="font-semibold text-ok">+{documentsAddedThisMonth.toLocaleString('en-US')}</span> indexed this month </>}
+          {loading ? 'Loading workspace metrics…' : documentsError ? 'Document metrics unavailable' : !indexedDatesComplete ? 'Monthly indexed count unavailable' : <><span className="font-semibold text-ok">+{documentsAddedThisMonth.toLocaleString('en-US')}</span> this month </>}
         </Kpi>
-        <Kpi icon={<Layers size={18} />} label="Indexed Document Chunks" value={loading ? '—' : documentsError || indexedChunkTotal === null ? 'Unavailable' : indexedChunkTotal.toLocaleString('en-US')}>
-          {loading ? 'Loading chunk totals…' : documentsError || indexedChunkTotal === null ? 'Chunk totals unavailable' : 'From Indexed documents in this workspace'}
+        <Kpi icon={<Layers size={18} />} label="Document Chunks Processed" value={loading ? '—' : documentsError || indexedChunkTotal === null ? 'Unavailable' : indexedChunkTotal.toLocaleString('en-US')} tag="case">
+          {loading ? 'Loading chunk totals…' : documentsError || indexedChunkTotal === null ? 'Chunk totals unavailable' : 'Searchable passages with source metadata'}
         </Kpi>
-        <Kpi icon={<Database size={18} />} label="Connected Data Sources" value={loading ? '—' : sourcesError ? 'Unavailable' : String(connectedSources.length)}>
+        <Kpi icon={<Database size={18} />} label="Connected Data Sources" value={loading ? '—' : sourcesError ? 'Unavailable' : String(connectedSources.length)} tag="case">
           <span className="flex flex-wrap gap-1.5">
             {connectedSources.map((source) => <Pill key={source.id} tone="brand" className="!py-0.5 !font-medium">{sourceDisplayName(source)}</Pill>)}
           </span>
@@ -266,7 +266,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
         <Card className="flex flex-col gap-5 p-6 xl:col-span-2">
           <CardHeader
             title="Document indexing activity"
-            subtitle="Indexed documents by period · from workspace records"
+            subtitle="Documents ingested per period"
             right={<Segmented label="Time range" options={RANGES} value={range} onChange={setRange} size="sm" />}
           />
           {loading ? <p className="py-10 text-center text-sm text-ink-muted">Loading indexed document history…</p>
@@ -274,7 +274,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
               : <BarTrend key={range} data={indexedTrend} dataKey="docs" name="Documents" height={260} />}
         </Card>
         <Card className="flex flex-col gap-5 p-6">
-          <CardHeader title="Source distribution" subtitle="Share of Indexed document chunks · from workspace records" />
+          <CardHeader title="Source distribution" subtitle="Share of Indexed chunks · from workspace records" />
           <Donut data={distribution} center={loading || documentsError || indexedChunkTotal === null ? '—' : indexedChunkTotal.toLocaleString('en-US')} centerSub="indexed chunks" height={190} />
           {distribution.length > 0 && indexedChunkTotal !== null ? (
             <Legend items={distribution.map((source) => ({ name: source.name, value: `${source.value}%`, tone: source.tone }))} />
