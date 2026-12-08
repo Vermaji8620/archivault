@@ -11,6 +11,8 @@ import { requireAuth, requireTrustedMutationOrigin } from './middleware/requireA
 import { COLLECTIONS } from './models/collections.js';
 import { DOCUMENT_TYPES, Document } from './models/Document.js';
 import { IngestionRecord } from './models/IngestionRecord.js';
+import { SOURCE_AUTH_TYPES, SOURCE_SCHEDULES, Source } from './models/Source.js';
+import { SourceSyncEvent } from './models/SourceSyncEvent.js';
 import { modelFor } from './models/SeedRecord.js';
 
 const app = express();
@@ -260,6 +262,164 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
     }
   });
 }
+
+async function findWorkspaceSource(req) {
+  return Source.findOne({ workspaceId: req.user.workspaceId, key: req.params.id });
+}
+
+function sourceMutationResponse(source, event = null) {
+  return {
+    data: {
+      source: publicStructuredRecord(source.toObject()),
+      ...(event ? { event: publicStructuredRecord(event.toObject(), true) } : {}),
+    },
+  };
+}
+
+app.patch('/api/sources/:id/schedule', async (req, res, next) => {
+  try {
+    const schedule = req.body?.schedule;
+    if (!SOURCE_SCHEDULES.includes(schedule)) return res.status(400).json({ error: 'Choose a supported sync schedule.' });
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    source.schedule = schedule;
+    await source.save();
+    return res.json(sourceMutationResponse(source));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/sources/:id/connect', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    if (source.status === 'syncing') return res.status(409).json({ error: 'Disconnect or finish the current sync before reconnecting.' });
+
+    if (source.id === 'fileserver') {
+      const path = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
+      const authType = req.body?.authType;
+      if (!path || path.length > 512) return res.status(400).json({ error: 'Enter a share path up to 512 characters.' });
+      if (!SOURCE_AUTH_TYPES.includes(authType)) return res.status(400).json({ error: 'Choose a supported authentication type.' });
+      source.path = path;
+      source.locations = [path];
+      source.authType = authType;
+    }
+
+    // This records a simulated state only; no provider API or credentials are used.
+    source.status = 'connected';
+    source.syncProgress = 0;
+    source.isDemo = true;
+    await source.save();
+    return res.json(sourceMutationResponse(source));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/sources/:id/disconnect', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    const now = new Date();
+    await SourceSyncEvent.updateMany(
+      { workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' },
+      { $set: { status: 'cancelled', completedAt: now } },
+    );
+    source.status = 'disconnected';
+    source.syncProgress = 0;
+    source.isDemo = true;
+    await source.save();
+    return res.json(sourceMutationResponse(source));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/sources/:id/sync', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    if (source.status === 'disconnected') return res.status(409).json({ error: 'Connect this source before starting a sync.' });
+
+    let event = await SourceSyncEvent.findOne({ workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' })
+      .sort({ startedAt: -1 });
+    if (!event) {
+      const now = new Date();
+      event = await SourceSyncEvent.create({
+        workspaceId: req.user.workspaceId,
+        key: `sync-${randomUUID()}`,
+        sourceId: source.id,
+        status: 'running',
+        progress: source.status === 'syncing' ? source.syncProgress : 0,
+        simulated: true,
+        startedAt: now,
+        completedAt: null,
+        documentsProcessed: null,
+      });
+    }
+
+    source.status = 'syncing';
+    source.syncProgress = event.progress;
+    source.isDemo = true;
+    await source.save();
+    return res.json(sourceMutationResponse(source, event));
+  } catch (error) {
+    if (error?.code === 11000) {
+      try {
+        await connectDatabase();
+        const source = await findWorkspaceSource(req);
+        const event = source && await SourceSyncEvent.findOne({ workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' }).sort({ startedAt: -1 });
+        if (source && event) {
+          source.status = 'syncing';
+          source.syncProgress = event.progress;
+          source.isDemo = true;
+          await source.save();
+          return res.json(sourceMutationResponse(source, event));
+        }
+      } catch (recoveryError) {
+        return next(recoveryError);
+      }
+    }
+    return next(error);
+  }
+});
+
+app.patch('/api/sources/:id/sync-progress', async (req, res, next) => {
+  try {
+    const progress = req.body?.progress;
+    if (!Number.isInteger(progress) || progress < 0 || progress > 100) {
+      return res.status(400).json({ error: 'Sync progress must be a whole number from 0 to 100.' });
+    }
+    await connectDatabase();
+    const source = await findWorkspaceSource(req);
+    if (!source) return res.status(404).json({ error: 'Data source not found.' });
+    if (source.status !== 'syncing') return res.status(409).json({ error: 'This source is not currently syncing.' });
+    const event = await SourceSyncEvent.findOne({ workspaceId: req.user.workspaceId, sourceId: source.id, status: 'running' })
+      .sort({ startedAt: -1 });
+    if (!event) return res.status(409).json({ error: 'The active sync record is unavailable. Start the sync again.' });
+    if (progress < event.progress) return res.status(400).json({ error: 'Sync progress cannot move backwards.' });
+
+    const now = new Date();
+    event.progress = progress;
+    source.syncProgress = progress;
+    source.isDemo = true;
+    if (progress === 100) {
+      event.status = 'completed';
+      event.completedAt = now;
+      source.status = 'connected';
+      source.lastSync = now.toISOString();
+    }
+    await Promise.all([event.save(), source.save()]);
+    return res.json(sourceMutationResponse(source, event));
+  } catch (error) {
+    return next(error);
+  }
+});
 
 app.patch('/api/documents/:id/archive', async (req, res, next) => {
   try {

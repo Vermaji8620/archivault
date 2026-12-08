@@ -10,6 +10,7 @@ import type { SourceId } from '../../lib/data'
 import { ease, listVariants } from '../../lib/motion'
 
 type Status = 'connected' | 'syncing' | 'disconnected' | 'connecting'
+type AuthType = 'service-account' | 'kerberos'
 const SOURCE_DISPLAY_ORDER: Record<SourceId, number> = { sharepoint: 0, gdrive: 1, fileserver: 2, upload: 3 }
 
 interface Src {
@@ -24,6 +25,8 @@ interface Src {
   progress: number
   schedule: string
   locations: string[]
+  path: string
+  authType: AuthType
 }
 
 interface SourceRecord {
@@ -38,10 +41,43 @@ interface SourceRecord {
   syncProgress?: number | null
   schedule?: string | null
   locations?: string[] | null
+  path?: string | null
+  authType?: AuthType | null
+}
+
+interface SourceMutationResponse { data: { source: SourceRecord } }
+
+function normalizeSource(source: SourceRecord): Src {
+  return {
+    id: source.id,
+    name: source.name,
+    api: source.api ?? 'Provider not specified',
+    desc: source.description ?? '',
+    status: source.status ?? 'disconnected',
+    demo: source.isDemo ?? false,
+    last: source.lastSync ? formatLastSync(source.lastSync) : 'Never',
+    docs: source.documentCount ?? 0,
+    progress: source.syncProgress ?? 0,
+    schedule: source.schedule ?? 'Weekly',
+    locations: source.locations ?? [],
+    path: source.path ?? '',
+    authType: source.authType ?? 'service-account',
+  }
+}
+
+function formatLastSync(value: string) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return value
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60_000))
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${minutes} min${minutes === 1 ? '' : 's'} ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`
+  return date.toLocaleDateString()
 }
 
 function statusPill(s: Src) {
-  if (s.status === 'connected') return <Pill tone="ok" dot>{s.demo ? 'Connected (demo)' : 'Connected'}</Pill>
+  if (s.status === 'connected') return <Pill tone="ok" dot>Connected</Pill>
   if (s.status === 'syncing') return <Pill tone="info" dot>Syncing</Pill>
   if (s.status === 'connecting') return <Pill tone="info" dot>Connecting</Pill>
   return <Pill tone="neutral" dot>Not connected</Pill>
@@ -57,7 +93,17 @@ export default function Sources() {
   const [connectOpen, setConnectOpen] = useState(false)
   const [path, setPath] = useState('\\\\fs01\\engagements')
   const [auth, setAuth] = useState('Service account')
-  const timers = useRef<number[]>([])
+  const [busyActions, setBusyActions] = useState<Set<string>>(() => new Set())
+  const busyActionsRef = useRef(new Set<string>())
+  const timers = useRef(new Map<SourceId, number>())
+
+  const markBusy = (key: string, busy: boolean) => {
+    const next = new Set(busyActionsRef.current)
+    if (busy) next.add(key)
+    else next.delete(key)
+    busyActionsRef.current = next
+    setBusyActions(next)
+  }
 
   useEffect(() => {
     let active = true
@@ -65,26 +111,11 @@ export default function Sources() {
     setLoadError('')
     apiRequest<ApiList<SourceRecord>>('/api/sources').then(({ data }) => {
       if (!active) return
-      const loadedSources = data.map((source) => ({
-        id: source.id,
-        name: source.name,
-        api: source.api ?? 'Provider not specified',
-        desc: source.description ?? '',
-        status: source.status ?? 'disconnected',
-        demo: source.isDemo ?? false,
-        last: source.lastSync || 'Never',
-        docs: source.documentCount ?? 0,
-        progress: source.syncProgress ?? 0,
-        schedule: source.schedule ?? 'Weekly',
-        locations: source.locations ?? [],
-      }))
+      const loadedSources = data.map(normalizeSource)
       setSources(loadedSources)
       loadedSources
         .filter((source) => source.status === 'syncing')
-        .forEach((source) => runSync(source.id, source.progress, {
-          addDiscoveredDocuments: false,
-          sourceName: source.name,
-        }))
+        .forEach((source) => { void runSync(source.id, source.progress, { sourceName: source.name }) })
     }).catch((error: unknown) => {
       if (active) setLoadError(error instanceof ApiError ? error.message : 'Data sources could not be loaded. Check your connection and try again.')
     }).finally(() => { if (active) setLoading(false) })
@@ -93,48 +124,126 @@ export default function Sources() {
 
   const patch = (id: SourceId, p: Partial<Src>) => setSources((all) => all.map((s) => (s.id === id ? { ...s, ...p } : s)))
 
-  const runSync = (
+  const runSync = async (
     id: SourceId,
     from = 0,
-    options: { addDiscoveredDocuments?: boolean; sourceName?: string } = {},
+    options: { sourceName?: string } = {},
   ) => {
-    patch(id, { status: 'syncing', progress: from, last: 'Syncing now' })
-    let p = from
-    const tick = () => {
-      p = Math.min(100, p + 4 + Math.random() * 9)
-      patch(id, { progress: p })
-      if (p < 100) timers.current.push(window.setTimeout(tick, 220))
-      else {
-        setSources((all) => all.map((s) => (s.id === id ? {
-          ...s,
-          status: 'connected',
-          progress: 100,
-          last: 'Just now',
-          docs: options.addDiscoveredDocuments === false ? s.docs : s.docs + Math.round(20 + Math.random() * 60),
-        } : s)))
-        toast(`${options.sourceName ?? sources.find((s) => s.id === id)?.name ?? 'Source'} sync complete (demo)`)
+    const busyKey = `sync:${id}`
+    if (busyActionsRef.current.has(busyKey)) return
+    markBusy(busyKey, true)
+    try {
+      const result = await apiRequest<SourceMutationResponse>(`/api/sources/${encodeURIComponent(id)}/sync`, { method: 'POST' })
+      const saved = normalizeSource(result.data.source)
+      patch(id, { ...saved, last: 'Syncing now' })
+      let progress = Math.max(from, saved.progress)
+
+      const tick = async () => {
+        try {
+          progress = Math.min(100, progress + 25)
+          const update = await apiRequest<SourceMutationResponse>(`/api/sources/${encodeURIComponent(id)}/sync-progress`, {
+            method: 'PATCH',
+            body: JSON.stringify({ progress }),
+          })
+          const updated = normalizeSource(update.data.source)
+          patch(id, { ...updated, last: updated.last === 'Never' ? 'Syncing now' : updated.last })
+          if (progress < 100) {
+            timers.current.set(id, window.setTimeout(() => { void tick() }, 300))
+          } else {
+            timers.current.delete(id)
+            markBusy(busyKey, false)
+            toast(`${options.sourceName ?? sources.find((source) => source.id === id)?.name ?? 'Source'} sync complete. No documents were added.`)
+          }
+        } catch (error) {
+          timers.current.delete(id)
+          markBusy(busyKey, false)
+          if (!(error instanceof ApiError && error.status === 409)) {
+            toast(error instanceof ApiError ? error.message : 'Sync progress could not be saved.')
+          }
+          setReload((value) => value + 1)
+        }
       }
+
+      timers.current.set(id, window.setTimeout(() => { void tick() }, 300))
+    } catch (error) {
+      markBusy(busyKey, false)
+      toast(error instanceof ApiError ? error.message : 'Sync could not be started.')
     }
-    timers.current.push(window.setTimeout(tick, 300))
   }
 
-  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  useEffect(() => () => timers.current.forEach((timer) => clearTimeout(timer)), [])
 
-  const connect = () => {
-    setConnectOpen(false)
-    patch('fileserver', { status: 'connecting', locations: [path] })
-    timers.current.push(
-      window.setTimeout(() => {
-        patch('fileserver', { demo: true, docs: 0 })
-        runSync('fileserver', 0)
-      }, 1400),
-    )
+  const connectSource = async (id: SourceId, config: { path?: string; authType?: AuthType } = {}) => {
+    const busyKey = `connect:${id}`
+    if (busyActionsRef.current.has(busyKey)) return
+    markBusy(busyKey, true)
+    try {
+      const result = await apiRequest<SourceMutationResponse>(`/api/sources/${encodeURIComponent(id)}/connect`, {
+        method: 'POST',
+        body: JSON.stringify(config),
+      })
+      const saved = normalizeSource(result.data.source)
+      patch(id, saved)
+      setConnectOpen(false)
+      toast(`${saved.name} connected.`)
+      void runSync(id, saved.progress, { sourceName: saved.name })
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'The connection could not be saved.')
+    } finally {
+      markBusy(busyKey, false)
+    }
   }
 
-  const disconnect = (s: Src) => {
-    patch(s.id, { status: 'disconnected', progress: 0, last: 'Disconnected', demo: false, docs: s.id === 'fileserver' ? 0 : s.docs })
-    setOpen(null)
-    toast(`${s.name} disconnected (demo)`)
+  const connectFileServer = () => {
+    void connectSource('fileserver', {
+      path,
+      authType: auth === 'Kerberos' ? 'kerberos' : 'service-account',
+    })
+  }
+
+  const openFileServerConnect = () => {
+    const source = sources.find((item) => item.id === 'fileserver')
+    setPath(source?.path || '\\\\fs01\\engagements')
+    setAuth(source?.authType === 'kerberos' ? 'Kerberos' : 'Service account')
+    setConnectOpen(true)
+  }
+
+  const disconnect = async (source: Src) => {
+    const busyKey = `disconnect:${source.id}`
+    if (busyActionsRef.current.has(busyKey)) return
+    const timer = timers.current.get(source.id)
+    if (timer !== undefined) clearTimeout(timer)
+    timers.current.delete(source.id)
+    markBusy(busyKey, true)
+    try {
+      const result = await apiRequest<SourceMutationResponse>(`/api/sources/${encodeURIComponent(source.id)}/disconnect`, { method: 'POST' })
+      patch(source.id, normalizeSource(result.data.source))
+      setOpen(null)
+      toast(`${source.name} disconnected.`)
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'The disconnection could not be saved.')
+      setReload((value) => value + 1)
+    } finally {
+      markBusy(busyKey, false)
+    }
+  }
+
+  const changeSchedule = async (source: Src, schedule: string) => {
+    const busyKey = `schedule:${source.id}`
+    if (busyActionsRef.current.has(busyKey)) return
+    markBusy(busyKey, true)
+    try {
+      const result = await apiRequest<SourceMutationResponse>(`/api/sources/${encodeURIComponent(source.id)}/schedule`, {
+        method: 'PATCH',
+        body: JSON.stringify({ schedule }),
+      })
+      patch(source.id, normalizeSource(result.data.source))
+      toast('Sync schedule saved.')
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'The sync schedule could not be saved.')
+    } finally {
+      markBusy(busyKey, false)
+    }
   }
 
   const orderedSources = [...sources].sort((a, b) => SOURCE_DISPLAY_ORDER[a.id] - SOURCE_DISPLAY_ORDER[b.id])
@@ -147,7 +256,7 @@ export default function Sources() {
       <PageHeader
         title="Data Sources"
         subtitle="Connect the places your knowledge lives. ArchiVault indexes them and keeps source metadata and permissions intact."
-        actions={<button className="btn-primary" onClick={() => setConnectOpen(true)} disabled={loading || !canConnectFileServer}><Plus size={16} /> Connect a source</button>}
+        actions={<button className="btn-primary" onClick={openFileServerConnect} disabled={loading || !canConnectFileServer || busyActions.has('connect:fileserver')}><Plus size={16} /> Connect a source</button>}
       />
 
       <Section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -205,14 +314,14 @@ export default function Sources() {
                     <motion.button whileTap={{ scale: 0.97 }} className="btn-primary flex-1" onClick={() => setOpen(expanded ? null : s.id)} aria-expanded={expanded}>
                       Manage <motion.span animate={{ rotate: expanded ? 180 : 0 }}><ChevronDown size={16} /></motion.span>
                     </motion.button>
-                    <motion.button whileTap={{ scale: 0.97 }} className="btn-secondary flex-1" onClick={() => runSync(s.id)} disabled={s.status === 'syncing'}>
-                      <RefreshCw size={16} className={cx(s.status === 'syncing' && 'animate-spin')} /> {s.status === 'syncing' ? 'Syncing…' : 'Sync now'}
+                    <motion.button whileTap={{ scale: 0.97 }} className="btn-secondary flex-1" onClick={() => { void runSync(s.id, 0, { sourceName: s.name }) }} disabled={s.status === 'syncing' || busyActions.has(`sync:${s.id}`)}>
+                      <RefreshCw size={16} className={cx((s.status === 'syncing' || busyActions.has(`sync:${s.id}`)) && 'animate-spin')} /> {s.status === 'syncing' ? 'Syncing…' : 'Sync now'}
                     </motion.button>
                   </>
                 ) : s.status === 'connecting' ? (
                   <button className="btn-primary flex-1" disabled><Loader2 size={16} className="animate-spin" /> Connecting…</button>
                 ) : (
-                  <motion.button whileTap={{ scale: 0.97 }} className="btn-primary flex-1" onClick={() => setConnectOpen(true)}><Link2 size={16} /> Connect</motion.button>
+                  <motion.button whileTap={{ scale: 0.97 }} className="btn-primary flex-1" disabled={busyActions.has(`connect:${s.id}`)} onClick={() => s.id === 'fileserver' ? openFileServerConnect() : void connectSource(s.id)}><Link2 size={16} /> {busyActions.has(`connect:${s.id}`) ? 'Connecting…' : 'Connect'}</motion.button>
                 )}
               </div>
 
@@ -222,7 +331,7 @@ export default function Sources() {
                     <div className="flex flex-col gap-4 border-t border-line-soft pt-5">
                       <label className="flex items-center justify-between gap-4 text-sm font-medium">
                         Sync schedule
-                        <select className="select !w-auto" value={s.schedule} onChange={(e) => { patch(s.id, { schedule: e.target.value }); toast('Schedule updated') }}>
+                        <select className="select !w-auto" value={s.schedule} disabled={busyActions.has(`schedule:${s.id}`)} onChange={(e) => { void changeSchedule(s, e.target.value) }}>
                           {['Every hour', 'Nightly', 'Weekly'].map((o) => <option key={o}>{o}</option>)}
                         </select>
                       </label>
@@ -230,7 +339,7 @@ export default function Sources() {
                         <p className="label mb-2">Included locations</p>
                         <div className="flex flex-wrap gap-1.5">{s.locations.map((l) => <Pill key={l} tone="brand" className="!font-medium">{l}</Pill>)}</div>
                       </div>
-                      <button className="btn-ghost self-start !px-3 text-warn hover:!bg-warn-50 hover:!text-warn" onClick={() => disconnect(s)}>Disconnect</button>
+                      <button className="btn-ghost self-start !px-3 text-warn hover:!bg-warn-50 hover:!text-warn" disabled={busyActions.has(`disconnect:${s.id}`)} onClick={() => { void disconnect(s) }}>{busyActions.has(`disconnect:${s.id}`) ? 'Disconnecting…' : 'Disconnect'}</button>
                     </div>
                   </motion.div>
                 )}
@@ -253,7 +362,7 @@ export default function Sources() {
         ))}
       </Section>
 
-      <p className="text-xs text-ink-muted">Source details are loaded from the workspace database. Connect, disconnect and sync actions are simulated; no SharePoint, Google Drive or file-server APIs are called.</p>
+      <p className="text-xs text-ink-muted">Source details and schedules are saved in this workspace. No provider APIs are called. Syncs do not add documents.</p>
 
       <Modal open={connectOpen} onClose={() => setConnectOpen(false)} title="Connect Network File Servers">
         <div className="flex items-center gap-3 rounded-2xl bg-canvas p-4">
@@ -272,10 +381,10 @@ export default function Sources() {
               <option>Kerberos</option>
             </select>
           </div>
-          <p className="flex items-center gap-2 text-xs text-ink-muted"><KeyRound size={14} /> Demo only: nothing is sent and no credentials are requested.</p>
+          <p className="flex items-center gap-2 text-xs text-ink-muted"><KeyRound size={14} /> The path and authentication type are saved as settings. Nothing is sent and no credentials are requested.</p>
           <div className="mt-1 flex gap-3">
             <button className="btn-secondary flex-1" onClick={() => setConnectOpen(false)}>Cancel</button>
-            <motion.button whileTap={{ scale: 0.97 }} className="btn-primary flex-1" onClick={connect} disabled={!path.trim()}><Check size={16} /> Test & connect</motion.button>
+            <motion.button whileTap={{ scale: 0.97 }} className="btn-primary flex-1" onClick={connectFileServer} disabled={!path.trim() || busyActions.has('connect:fileserver')}><Check size={16} /> Test & connect</motion.button>
           </div>
         </div>
       </Modal>

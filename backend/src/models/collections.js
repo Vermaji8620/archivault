@@ -2,6 +2,7 @@ export const COLLECTIONS = {
   documents: 'documents',
   ingestionRecords: 'ingestion_records',
   sources: 'sources',
+  sourceSyncEvents: 'source_sync_events',
   sourceLabels: 'source_labels',
   folders: 'folders',
   documentCollections: 'document_collections',

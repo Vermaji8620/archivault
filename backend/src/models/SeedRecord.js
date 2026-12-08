@@ -3,6 +3,7 @@ import { COLLECTIONS } from './collections.js';
 import { Document } from './Document.js';
 import { IngestionRecord } from './IngestionRecord.js';
 import { Source } from './Source.js';
+import { SourceSyncEvent } from './SourceSyncEvent.js';
 import { Workspace } from './Workspace.js';
 
 const seedRecordSchema = new mongoose.Schema({
@@ -20,6 +21,7 @@ const structuredModels = new Map([
   [COLLECTIONS.workspace, Workspace],
   [COLLECTIONS.documents, Document],
   [COLLECTIONS.sources, Source],
+  [COLLECTIONS.sourceSyncEvents, SourceSyncEvent],
   [COLLECTIONS.ingestionRecords, IngestionRecord],
 ]);
 
