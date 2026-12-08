@@ -33,3 +33,8 @@ export interface AuthUser {
   email: string
   role: 'admin' | 'reviewer' | 'member'
 }
+
+export interface ApiList<T> {
+  data: T[]
+  count: number
+}

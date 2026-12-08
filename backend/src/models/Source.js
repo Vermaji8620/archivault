@@ -4,8 +4,9 @@ import { COLLECTIONS } from './collections.js';
 export const SOURCE_STATUSES = ['connected', 'syncing', 'disconnected'];
 
 const sourceSchema = new mongoose.Schema({
-  // `key` is the stable seed/upsert key; for sources it matches `id`.
-  key: { type: String, required: true, unique: true, trim: true },
+  workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
+  // `key` is stable within a workspace; for sources it matches `id`.
+  key: { type: String, required: true, trim: true },
   id: { type: String, required: true, trim: true },
   name: { type: String, required: true, trim: true },
   api: { type: String, default: null },
@@ -28,6 +29,9 @@ const sourceSchema = new mongoose.Schema({
   versionKey: false,
   minimize: false,
 });
+
+sourceSchema.index({ workspaceId: 1, key: 1 }, { unique: true });
+sourceSchema.index({ workspaceId: 1, id: 1 }, { unique: true });
 
 export const Source = mongoose.models.ArchiVaultSource
   || mongoose.model('ArchiVaultSource', sourceSchema, COLLECTIONS.sources);

@@ -4,10 +4,14 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown, KeyRound, Link2, Loader2, Lock, Plus, RefreshCw, Rows3, Server } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Card, DataTag, Modal, PageHeader, Pill, Progress, Section, SourceIcon, cx, useToast } from '../ui'
+import { ApiError, apiRequest } from '../../lib/api'
+import type { ApiList } from '../../lib/api'
 import type { SourceId } from '../../lib/data'
 import { ease, listVariants } from '../../lib/motion'
 
 type Status = 'connected' | 'syncing' | 'disconnected' | 'connecting'
+const SOURCE_DISPLAY_ORDER: Record<SourceId, number> = { sharepoint: 0, gdrive: 1, fileserver: 2, upload: 3 }
+
 interface Src {
   id: SourceId
   name: string
@@ -22,11 +26,19 @@ interface Src {
   locations: string[]
 }
 
-const INITIAL: Src[] = [
-  { id: 'sharepoint', name: 'Microsoft SharePoint', api: 'Microsoft Graph API', desc: 'Engagement sites, document libraries and team folders across your Microsoft 365 tenant.', status: 'connected', last: '12 min ago', docs: 5760, progress: 100, schedule: 'Every hour', locations: ['Engagements', 'Firm Reviews', 'Legal Advisory', '+15 sites'] },
-  { id: 'gdrive', name: 'Google Drive', api: 'Google Drive API', desc: 'Shared drives and research folders used by your consulting and research teams.', status: 'syncing', last: 'Syncing now', docs: 3527, progress: 38, schedule: 'Nightly', locations: ['Research', 'Proposals', 'Retrospectives'] },
-  { id: 'fileserver', name: 'Network File Servers', api: 'On-premises sync agent', desc: 'Legacy archives on SMB file shares, including scanned records from earlier engagements.', status: 'disconnected', last: 'Never', docs: 0, progress: 0, schedule: 'Weekly', locations: [] },
-]
+interface SourceRecord {
+  id: SourceId
+  name: string
+  api?: string | null
+  description?: string | null
+  status?: Exclude<Status, 'connecting'> | null
+  isDemo?: boolean | null
+  lastSync?: string | null
+  documentCount?: number | null
+  syncProgress?: number | null
+  schedule?: string | null
+  locations?: string[] | null
+}
 
 function statusPill(s: Src) {
   if (s.status === 'connected') return <Pill tone="ok" dot>{s.demo ? 'Connected (demo)' : 'Connected'}</Pill>
@@ -37,16 +49,55 @@ function statusPill(s: Src) {
 
 export default function Sources() {
   const toast = useToast()
-  const [sources, setSources] = useState(INITIAL)
+  const [sources, setSources] = useState<Src[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [reload, setReload] = useState(0)
   const [open, setOpen] = useState<SourceId | null>(null)
   const [connectOpen, setConnectOpen] = useState(false)
   const [path, setPath] = useState('\\\\fs01\\engagements')
   const [auth, setAuth] = useState('Service account')
   const timers = useRef<number[]>([])
 
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setLoadError('')
+    apiRequest<ApiList<SourceRecord>>('/api/sources').then(({ data }) => {
+      if (!active) return
+      const loadedSources = data.map((source) => ({
+        id: source.id,
+        name: source.name,
+        api: source.api ?? 'Provider not specified',
+        desc: source.description ?? '',
+        status: source.status ?? 'disconnected',
+        demo: source.isDemo ?? false,
+        last: source.lastSync || 'Never',
+        docs: source.documentCount ?? 0,
+        progress: source.syncProgress ?? 0,
+        schedule: source.schedule ?? 'Weekly',
+        locations: source.locations ?? [],
+      }))
+      setSources(loadedSources)
+      loadedSources
+        .filter((source) => source.status === 'syncing')
+        .forEach((source) => runSync(source.id, source.progress, {
+          addDiscoveredDocuments: false,
+          sourceName: source.name,
+        }))
+    }).catch((error: unknown) => {
+      if (active) setLoadError(error instanceof ApiError ? error.message : 'Data sources could not be loaded. Check your connection and try again.')
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [reload])
+
   const patch = (id: SourceId, p: Partial<Src>) => setSources((all) => all.map((s) => (s.id === id ? { ...s, ...p } : s)))
 
-  const runSync = (id: SourceId, from = 0) => {
+  const runSync = (
+    id: SourceId,
+    from = 0,
+    options: { addDiscoveredDocuments?: boolean; sourceName?: string } = {},
+  ) => {
     patch(id, { status: 'syncing', progress: from, last: 'Syncing now' })
     let p = from
     const tick = () => {
@@ -54,19 +105,20 @@ export default function Sources() {
       patch(id, { progress: p })
       if (p < 100) timers.current.push(window.setTimeout(tick, 220))
       else {
-        setSources((all) => all.map((s) => (s.id === id ? { ...s, status: 'connected', last: 'Just now', docs: s.docs + Math.round(20 + Math.random() * 60) } : s)))
-        toast(`${INITIAL.find((s) => s.id === id)?.name} sync complete`)
+        setSources((all) => all.map((s) => (s.id === id ? {
+          ...s,
+          status: 'connected',
+          progress: 100,
+          last: 'Just now',
+          docs: options.addDiscoveredDocuments === false ? s.docs : s.docs + Math.round(20 + Math.random() * 60),
+        } : s)))
+        toast(`${options.sourceName ?? sources.find((s) => s.id === id)?.name ?? 'Source'} sync complete (demo)`)
       }
     }
     timers.current.push(window.setTimeout(tick, 300))
   }
 
-  // Google Drive starts mid-sync so the page opens with live progress.
-  useEffect(() => {
-    runSync('gdrive', 38)
-    const t = timers.current
-    return () => t.forEach(clearTimeout)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
   const connect = () => {
     setConnectOpen(false)
@@ -85,32 +137,41 @@ export default function Sources() {
     toast(`${s.name} disconnected (demo)`)
   }
 
-  const active = sources.filter((s) => s.status === 'connected' || s.status === 'syncing').length
+  const orderedSources = [...sources].sort((a, b) => SOURCE_DISPLAY_ORDER[a.id] - SOURCE_DISPLAY_ORDER[b.id])
+  const activeSources = orderedSources.filter((s) => s.status === 'connected' || s.status === 'syncing')
+  const active = activeSources.length
+  const canConnectFileServer = sources.some((s) => s.id === 'fileserver' && s.status === 'disconnected')
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Data Sources"
         subtitle="Connect the places your knowledge lives. ArchiVault indexes them and keeps source metadata and permissions intact."
-        actions={<button className="btn-primary" onClick={() => setConnectOpen(true)} disabled={sources[2].status !== 'disconnected'}><Plus size={16} /> Connect a source</button>}
+        actions={<button className="btn-primary" onClick={() => setConnectOpen(true)} disabled={loading || !canConnectFileServer}><Plus size={16} /> Connect a source</button>}
       />
 
       <Section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
-          { label: 'Active connectors', value: String(active), tag: 'case' as const, note: active === 2 ? 'SharePoint and Google Drive' : 'Includes a demo connection' },
-          { label: 'Indexed documents', value: sources.reduce((n, s) => n + s.docs, 0).toLocaleString('en-US'), tag: 'sample' as const, note: 'Across connected sources' },
+          { label: 'Active connectors', value: String(active), tag: 'case' as const, note: active ? activeSources.map((source) => source.id === 'sharepoint' ? 'SharePoint' : source.name).join(' and ') : 'No active connections' },
+          { label: 'Indexed documents', value: sources.reduce((n, s) => n + s.docs, 0).toLocaleString('en-US'), note: 'Across connected sources' },
           { label: 'Document chunks', value: '500K+', tag: 'case' as const, note: 'Searchable passages' },
         ].map((k) => (
-          <div key={k.label} className="card flex flex-col gap-2 p-5">
-            <div className="flex items-center justify-between"><span className="label">{k.label}</span><DataTag kind={k.tag} /></div>
-            <span className="text-3xl font-semibold tracking-tightest tabular-nums">{k.value}</span>
-            <span className="text-[13px] text-ink-muted">{k.note}</span>
+            <div key={k.label} className="card flex flex-col gap-2 p-5">
+            <div className="flex items-center justify-between"><span className="label">{k.label}</span>{k.tag && <DataTag kind={k.tag} />}</div>
+            <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loading || loadError ? '—' : k.value}</span>
+            <span className="text-[13px] text-ink-muted">{loading ? 'Loading source data…' : loadError ? 'Source data unavailable' : k.note}</span>
           </div>
         ))}
       </Section>
 
-      <motion.div variants={listVariants} className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        {sources.map((s) => {
+      {loadError ? (
+        <div role="alert"><Card hover={false} className="p-6 text-center"><p className="font-semibold">Data sources unavailable</p><p className="mt-2 text-sm text-ink-muted">{loadError}</p><button className="btn-secondary mt-4" onClick={() => setReload((n) => n + 1)}>Try again</button></Card></div>
+      ) : loading ? (
+        <div role="status"><Card hover={false} className="p-8 text-center text-sm text-ink-muted">Loading data sources…</Card></div>
+      ) : sources.length === 0 ? (
+        <Card hover={false} className="p-8 text-center"><p className="font-semibold">No data sources found</p><p className="mt-2 text-sm text-ink-muted">Connectors will appear here when they are added to the workspace.</p></Card>
+      ) : <motion.div variants={listVariants} className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        {orderedSources.map((s) => {
           const live = s.status === 'connected' || s.status === 'syncing'
           const expanded = open === s.id
           return (
@@ -131,7 +192,7 @@ export default function Sources() {
 
               <dl className="grid grid-cols-2 gap-4 rounded-2xl border border-line-soft bg-canvas/70 p-4">
                 <div><dt className="text-xs text-ink-muted">Last synchronization</dt><dd className="mt-1 text-sm font-semibold">{s.last}</dd></div>
-                <div><dt className="flex items-center gap-1.5 text-xs text-ink-muted">Indexed documents <DataTag kind="sample" /></dt><dd className="mt-1 text-sm font-semibold tabular-nums">{s.docs ? s.docs.toLocaleString('en-US') : '—'}</dd></div>
+                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{s.docs.toLocaleString('en-US')}</dd></div>
                 <div className="col-span-2">
                   <dt className="flex justify-between text-xs text-ink-muted"><span>Sync progress</span><span className="tabular-nums">{live ? Math.round(s.progress) + '%' : '—'}</span></dt>
                   <dd className="mt-2"><Progress value={live ? s.progress : 0} tone={s.status === 'connected' ? 'ok' : 'brand'} /></dd>
@@ -177,7 +238,7 @@ export default function Sources() {
             </Card>
           )
         })}
-      </motion.div>
+      </motion.div>}
 
       <Section className="card grid grid-cols-1 gap-5 p-6 md:grid-cols-3">
         {[
@@ -192,7 +253,7 @@ export default function Sources() {
         ))}
       </Section>
 
-      <p className="text-xs text-ink-muted">Frontend demo: connection states, syncs and document counts are simulated. No SharePoint, Google Drive or file-server APIs are called. Generic icons stand in for official product logos.</p>
+      <p className="text-xs text-ink-muted">Source details are loaded from the workspace database. Connect, disconnect and sync actions are simulated; no SharePoint, Google Drive or file-server APIs are called.</p>
 
       <Modal open={connectOpen} onClose={() => setConnectOpen(false)} title="Connect Network File Servers">
         <div className="flex items-center gap-3 rounded-2xl bg-canvas p-4">

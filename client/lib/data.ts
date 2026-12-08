@@ -20,15 +20,16 @@ export const CASE_STUDY = {
 export const USER = { name: 'Simone Mercer', first: 'Simone', role: 'Knowledge Lead', initials: 'SM', email: 'simone.mercer@example.com' }
 export const WORKSPACE = { name: 'Hale & Partners', plan: 'Pilot', region: 'US East (Azure)', created: 'Aug 2026' }
 
-export type SourceId = 'sharepoint' | 'gdrive' | 'fileserver'
+export type SourceId = 'sharepoint' | 'gdrive' | 'fileserver' | 'upload'
 export const SOURCE_LABEL: Record<SourceId, string> = {
   sharepoint: 'SharePoint',
   gdrive: 'Google Drive',
   fileserver: 'Network File Server',
+  upload: 'Workspace Upload',
 }
 
 export type DocStatus = 'Indexed' | 'Processing' | 'Failed' | 'Queued'
-export type DocType = 'PDF' | 'DOCX' | 'PPTX' | 'XLSX'
+export type DocType = 'PDF' | 'DOCX' | 'PPTX' | 'XLSX' | 'TXT'
 
 export interface Doc {
   id: string
@@ -44,6 +45,7 @@ export interface Doc {
   author: string
   tags: ('recent' | 'shared' | 'archived')[]
   excerpt: string
+  hasStoredFile?: boolean
 }
 
 export const FOLDERS = ['Engagements', 'Research', 'Legal Advisory', 'Firm Reviews', 'Proposals'] as const

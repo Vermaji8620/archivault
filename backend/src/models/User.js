@@ -5,6 +5,8 @@ export const USER_ROLES = ['admin', 'reviewer', 'member'];
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, minlength: 2, maxlength: 120 },
   email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254, unique: true },
+  // Roles describe the member; workspace ownership controls data visibility.
+  workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: USER_ROLES, default: 'reviewer', index: true },
   isActive: { type: Boolean, default: true, index: true },
@@ -24,5 +26,6 @@ export function toPublicUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
+    workspaceId: user.workspaceId,
   };
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { AnimatePresence, animate, motion, useInView, useReducedMotion } from 'framer-motion'
-import { CheckCircle2, Cloud, Building2, Server, Loader2, X } from 'lucide-react'
+import { CheckCircle2, Cloud, Building2, Server, Database, Loader2, X } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ease, itemVariants, spring } from '../../lib/motion'
@@ -147,10 +147,11 @@ export const SOURCE_META: Record<SourceId, { icon: typeof Cloud; tint: string; f
   sharepoint: { icon: Building2, tint: 'bg-brand-50', fg: 'text-brand-600' },
   gdrive: { icon: Cloud, tint: 'bg-ok-50', fg: 'text-ok' },
   fileserver: { icon: Server, tint: 'bg-line-soft', fg: 'text-ink-2' },
+  upload: { icon: Cloud, tint: 'bg-brand-50', fg: 'text-brand-600' },
 }
 
-export function SourceIcon({ id, size = 40 }: { id: SourceId; size?: number }) {
-  const m = SOURCE_META[id]
+export function SourceIcon({ id, size = 40 }: { id: string; size?: number }) {
+  const m = SOURCE_META[id as SourceId] ?? { icon: Database, tint: 'bg-line-soft', fg: 'text-ink-2' }
   const I = m.icon
   return (
     <span className={cx('flex flex-none items-center justify-center rounded-xl', m.tint, m.fg)} style={{ width: size, height: size }}>
@@ -238,7 +239,14 @@ export function CountUp({ value, className }: { value: string; className?: strin
   const target = m ? parseFloat(m[2].replace(/,/g, '')) : 0
   const [shown, setShown] = useState(reduce || !m ? value : m[1] + '0' + m[3])
   useEffect(() => {
-    if (!m || reduce || !inView) return
+    if (!m || reduce) {
+      setShown(value)
+      return
+    }
+    if (!inView) {
+      setShown(m[1] + '0' + m[3])
+      return
+    }
     const decimals = (m[2].split('.')[1] || '').length
     const c = animate(target * 0.4, target, {
       duration: 1.1,
@@ -247,7 +255,7 @@ export function CountUp({ value, className }: { value: string; className?: strin
       onComplete: () => setShown(value),
     })
     return () => c.stop()
-  }, [inView]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, inView, reduce]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <span ref={ref} className={cx('tabular-nums', className)}>
       {shown}
