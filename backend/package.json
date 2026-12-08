@@ -10,7 +10,8 @@
     "dev": "node --watch scripts/server.js",
     "start": "node scripts/server.js",
     "seed": "node scripts/seed.js",
-    "create-user": "node scripts/create-user.js"
+    "create-user": "node scripts/create-user.js",
+    "migrate-workspace-ownership": "node scripts/migrate-workspace-ownership.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

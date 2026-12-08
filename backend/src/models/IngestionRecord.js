@@ -3,7 +3,8 @@ import { COLLECTIONS } from './collections.js';
 import { DOCUMENT_STATUSES } from './Document.js';
 
 const ingestionRecordSchema = new mongoose.Schema({
-  key: { type: String, required: true, unique: true, trim: true },
+  workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
+  key: { type: String, required: true, trim: true },
   documentId: { type: String, required: true, trim: true, index: true },
   sourceId: { type: String, required: true, trim: true, index: true },
   status: { type: String, enum: DOCUMENT_STATUSES, default: 'Queued', index: true },
@@ -21,8 +22,9 @@ const ingestionRecordSchema = new mongoose.Schema({
   minimize: false,
 });
 
-ingestionRecordSchema.index({ documentId: 1, updatedAt: -1 });
-ingestionRecordSchema.index({ sourceId: 1, status: 1 });
+ingestionRecordSchema.index({ workspaceId: 1, key: 1 }, { unique: true });
+ingestionRecordSchema.index({ workspaceId: 1, documentId: 1, updatedAt: -1 });
+ingestionRecordSchema.index({ workspaceId: 1, sourceId: 1, status: 1 });
 
 export const IngestionRecord = mongoose.models.ArchiVaultIngestionRecord
   || mongoose.model('ArchiVaultIngestionRecord', ingestionRecordSchema, COLLECTIONS.ingestionRecords);

@@ -3,17 +3,21 @@ import { COLLECTIONS } from './collections.js';
 import { Document } from './Document.js';
 import { IngestionRecord } from './IngestionRecord.js';
 import { Source } from './Source.js';
+import { Workspace } from './Workspace.js';
 
 const seedRecordSchema = new mongoose.Schema({
-  key: { type: String, required: true, unique: true, index: true },
+  key: { type: String, required: true, trim: true },
+  workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
   payload: { type: mongoose.Schema.Types.Mixed, required: true },
 }, {
   timestamps: true,
   minimize: false,
   versionKey: false,
 });
+seedRecordSchema.index({ workspaceId: 1, key: 1 }, { unique: true });
 
 const structuredModels = new Map([
+  [COLLECTIONS.workspace, Workspace],
   [COLLECTIONS.documents, Document],
   [COLLECTIONS.sources, Source],
   [COLLECTIONS.ingestionRecords, IngestionRecord],
@@ -27,5 +31,5 @@ export function modelFor(collectionName) {
 }
 
 export function isStructuredCollection(collectionName) {
-  return [COLLECTIONS.documents, COLLECTIONS.sources, COLLECTIONS.ingestionRecords].includes(collectionName);
+  return [COLLECTIONS.workspace, COLLECTIONS.documents, COLLECTIONS.sources, COLLECTIONS.ingestionRecords].includes(collectionName);
 }

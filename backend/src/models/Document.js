@@ -5,8 +5,9 @@ export const DOCUMENT_STATUSES = ['Indexed', 'Processing', 'Failed', 'Queued'];
 export const DOCUMENT_TYPES = ['PDF', 'DOCX', 'XLSX', 'PPTX', 'TXT'];
 
 const documentSchema = new mongoose.Schema({
-  // `key` is the stable seed/upsert key; for documents it matches `id`.
-  key: { type: String, required: true, unique: true, trim: true },
+  workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
+  // `key` is stable within a workspace; for documents it matches `id`.
+  key: { type: String, required: true, trim: true },
   id: { type: String, required: true, trim: true },
   name: { type: String, required: true, trim: true },
   type: { type: String, required: true, enum: DOCUMENT_TYPES },
@@ -31,7 +32,9 @@ const documentSchema = new mongoose.Schema({
   minimize: false,
 });
 
-documentSchema.index({ source: 1, status: 1 });
+documentSchema.index({ workspaceId: 1, key: 1 }, { unique: true });
+documentSchema.index({ workspaceId: 1, id: 1 }, { unique: true });
+documentSchema.index({ workspaceId: 1, source: 1, status: 1 });
 
 export const Document = mongoose.models.ArchiVaultDocument
   || mongoose.model('ArchiVaultDocument', documentSchema, COLLECTIONS.documents);

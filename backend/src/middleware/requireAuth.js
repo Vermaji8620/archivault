@@ -2,6 +2,7 @@ import { connectDatabase } from '../config/database.js';
 import { hashSessionToken, readSessionCookie } from '../auth/session.js';
 import { Session } from '../models/Session.js';
 import { User, toPublicUser } from '../models/User.js';
+import { Workspace } from '../models/Workspace.js';
 
 export async function requireAuth(req, res, next) {
   const token = readSessionCookie(req.headers.cookie);
@@ -15,8 +16,10 @@ export async function requireAuth(req, res, next) {
     }).select('userId').lean();
     if (!session) return res.status(401).json({ error: 'Session is invalid or expired.' });
 
-    const user = await User.findById(session.userId).select('_id name email role isActive').lean();
+    const user = await User.findById(session.userId).select('_id name email role isActive workspaceId').lean();
     if (!user || !user.isActive) return res.status(401).json({ error: 'Session is invalid or expired.' });
+    if (!user.workspaceId) return res.status(403).json({ error: 'Workspace membership is required.' });
+    if (!await Workspace.exists({ key: user.workspaceId })) return res.status(403).json({ error: 'Workspace membership is invalid.' });
     req.user = toPublicUser(user);
     return next();
   } catch (error) {

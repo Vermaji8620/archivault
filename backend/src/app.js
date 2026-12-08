@@ -61,7 +61,6 @@ const endpointCollections = [
   ['/api/permissions', COLLECTIONS.permissions],
   ['/api/activity', COLLECTIONS.activity],
   ['/api/notifications', COLLECTIONS.notifications],
-  ['/api/workspace', COLLECTIONS.workspace],
   ['/api/profile', COLLECTIONS.appProfile],
   ['/api/case-study', COLLECTIONS.caseStudy],
   ['/api/reference-config', COLLECTIONS.referenceConfig],
@@ -118,9 +117,9 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
     try {
       await connectDatabase();
       const Model = modelFor(collection);
-      const criteria = Object.fromEntries(filters
+      const criteria = { workspaceId: req.user.workspaceId, ...Object.fromEntries(filters
         .filter((field) => typeof req.query[field] === 'string' && req.query[field].length > 0)
-        .map((field) => [field, req.query[field]]));
+        .map((field) => [field, req.query[field]])) };
       const [records, count] = await Promise.all([
         Model.find(criteria).sort({ key: 1 }).lean(),
         Model.countDocuments(criteria),
@@ -135,7 +134,7 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
     try {
       await connectDatabase();
       const Model = modelFor(collection);
-      const record = await Model.findOne({ [idField === 'id' ? 'key' : idField]: req.params[idField] }).lean();
+      const record = await Model.findOne({ workspaceId: req.user.workspaceId, [idField === 'id' ? 'key' : idField]: req.params[idField] }).lean();
       if (!record) return res.status(404).json({ error: 'Record not found' });
       res.json({ data: publicStructuredRecord(record, keepKey) });
     } catch (error) {
@@ -143,6 +142,18 @@ for (const { route, collection, idField, filters, keepKey = false } of structure
     }
   });
 }
+
+app.get('/api/workspace', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const Workspace = modelFor(COLLECTIONS.workspace);
+    const record = await Workspace.findOne({ key: req.user.workspaceId }).lean();
+    if (!record) return res.status(404).json({ error: 'Workspace not found' });
+    return res.json({ data: publicStructuredRecord(record) });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 // Uploads are stored in the workspace database. Plain text is indexed in this
 // sample workflow; other recognized formats are saved as failed jobs until an
@@ -181,6 +192,7 @@ app.post('/api/ingestion', async (req, res, next) => {
         : null;
 
     document = await Document.create({
+      workspaceId: req.user.workspaceId,
       key: id,
       id,
       name,
@@ -199,6 +211,7 @@ app.post('/api/ingestion', async (req, res, next) => {
 
     try {
       ingestion = await IngestionRecord.create({
+        workspaceId: req.user.workspaceId,
         key: `ingest-${id}`,
         documentId: id,
         sourceId: 'upload',
@@ -270,11 +283,11 @@ app.post('/api/ingestion', async (req, res, next) => {
 });
 
 for (const [route, collection] of endpointCollections) {
-  app.get(route, async (_req, res, next) => {
+  app.get(route, async (req, res, next) => {
     try {
       await connectDatabase();
       const Model = modelFor(collection);
-      const records = await Model.find({}, { _id: 0, key: 1, payload: 1 }).sort({ key: 1 }).lean();
+      const records = await Model.find({ workspaceId: req.user.workspaceId }, { _id: 0, key: 1, payload: 1 }).sort({ key: 1 }).lean();
       res.json({ data: records.map((record) => record.payload), count: records.length });
     } catch (error) {
       next(error);

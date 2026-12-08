@@ -3,11 +3,14 @@ import { connectDatabase, closeDatabase } from '../src/config/database.js';
 import { hashPassword } from '../src/auth/password.js';
 import { Session } from '../src/models/Session.js';
 import { User, USER_ROLES } from '../src/models/User.js';
+import { Workspace } from '../src/models/Workspace.js';
 
 const email = process.env.BOOTSTRAP_USER_EMAIL?.trim().toLowerCase();
 const name = process.env.BOOTSTRAP_USER_NAME?.trim();
 const password = process.env.BOOTSTRAP_USER_PASSWORD;
 const role = process.env.BOOTSTRAP_USER_ROLE?.trim() || 'reviewer';
+const workspaceId = process.env.BOOTSTRAP_WORKSPACE_ID?.trim() || 'Hale & Partners';
+const workspaceName = process.env.BOOTSTRAP_WORKSPACE_NAME?.trim() || workspaceId;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function createUser() {
@@ -25,12 +28,17 @@ async function createUser() {
   }
 
   await connectDatabase();
+  await Workspace.updateOne(
+    { key: workspaceId },
+    { $setOnInsert: { key: workspaceId, id: workspaceId, name: workspaceName } },
+    { upsert: true, runValidators: true },
+  );
   await User.init();
   await Session.init();
   if (await User.exists({ email })) throw new Error(`An account already exists for ${email}.`);
 
   const passwordHash = await hashPassword(password);
-  await User.create({ name, email, passwordHash, role });
+  await User.create({ name, email, passwordHash, role, workspaceId });
   console.log(`Created ${role} account for ${email}.`);
 }
 
