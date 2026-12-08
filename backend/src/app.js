@@ -15,6 +15,7 @@ import { SOURCE_AUTH_TYPES, SOURCE_SCHEDULES, Source } from './models/Source.js'
 import { SourceSyncEvent } from './models/SourceSyncEvent.js';
 import { SEARCH_DATE_FILTERS, SearchEvent } from './models/SearchEvent.js';
 import { modelFor } from './models/SeedRecord.js';
+import workspaceDataRouter from './routes/workspaceData.js';
 
 const app = express();
 const MAX_INGESTION_TEXT_BYTES = 128 * 1024;
@@ -58,6 +59,7 @@ app.use('/api/auth', authRouter);
 // All data APIs and future mutation routes require an active account.
 app.use('/api', requireAuth);
 app.use('/api', requireTrustedMutationOrigin(allowedOrigins));
+app.use('/api', workspaceDataRouter);
 
 const endpointCollections = [
   ['/api/source-labels', COLLECTIONS.sourceLabels],
@@ -65,15 +67,10 @@ const endpointCollections = [
   ['/api/collections', COLLECTIONS.documentCollections],
   ['/api/answers', COLLECTIONS.searchAnswers],
   ['/api/dashboard-summary', COLLECTIONS.dashboardSummary],
-  ['/api/team', COLLECTIONS.teamMembers],
   ['/api/permissions', COLLECTIONS.permissions],
-  ['/api/activity', COLLECTIONS.activity],
   ['/api/notifications', COLLECTIONS.notifications],
-  ['/api/profile', COLLECTIONS.appProfile],
   ['/api/case-study', COLLECTIONS.caseStudy],
   ['/api/reference-config', COLLECTIONS.referenceConfig],
-  ['/api/settings', COLLECTIONS.settings],
-  ['/api/analytics', COLLECTIONS.analytics],
 ];
 
 const structuredEndpoints = [
@@ -575,18 +572,6 @@ app.patch('/api/documents/:id/archive', async (req, res, next) => {
     document.tags = [...tags];
     await document.save();
     return res.json({ data: publicStructuredRecord(document.toObject()) });
-  } catch (error) {
-    return next(error);
-  }
-});
-
-app.get('/api/workspace', async (req, res, next) => {
-  try {
-    await connectDatabase();
-    const Workspace = modelFor(COLLECTIONS.workspace);
-    const record = await Workspace.findOne({ key: req.user.workspaceId }).lean();
-    if (!record) return res.status(404).json({ error: 'Workspace not found' });
-    return res.json({ data: publicStructuredRecord(record) });
   } catch (error) {
     return next(error);
   }

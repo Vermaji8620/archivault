@@ -16,7 +16,7 @@ export async function requireAuth(req, res, next) {
     }).select('userId').lean();
     if (!session) return res.status(401).json({ error: 'Session is invalid or expired.' });
 
-    const user = await User.findById(session.userId).select('_id name email role isActive workspaceId').lean();
+    const user = await User.findById(session.userId).select('_id name email role title timezone team isActive workspaceId').lean();
     if (!user || !user.isActive) return res.status(401).json({ error: 'Session is invalid or expired.' });
     if (!user.workspaceId) return res.status(403).json({ error: 'Workspace membership is required.' });
     if (!await Workspace.exists({ key: user.workspaceId })) return res.status(403).json({ error: 'Workspace membership is invalid.' });

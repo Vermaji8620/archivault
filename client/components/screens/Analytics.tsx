@@ -2,25 +2,51 @@
 
 import { motion } from 'framer-motion'
 import { Clock3, FileStack, MessagesSquare, Target } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AccuracyLine, AreaTrend, BarTrend, Donut, Legend, StackedBars, Swatch } from '../charts'
-import { useChartColors } from '../../lib/theme'
+import { AreaTrend, BarTrend, Donut, Legend, StackedBars, Swatch } from '../charts'
+import type { ChartTone } from '../../lib/theme'
 import { Card, CardHeader, CountUp, DataTag, PageHeader, Section, Segmented } from '../ui'
-import { CASE_STUDY, CATEGORIES, INGESTION, QUERIES, SOURCE_SPLIT } from '../../lib/data'
-import type { Range } from '../../lib/data'
-import { ease, listVariants } from '../../lib/motion'
+import { ApiError, apiRequest } from '../../lib/api'
+import { listVariants } from '../../lib/motion'
 
-const TOTALS: Record<Range, { docs: string; queries: string; latency: string }> = {
-  '7D': { docs: '1,351', queries: '2,618', latency: '1.3s' },
-  '30D': { docs: '6,660', queries: '14,440', latency: '1.4s' },
-  '90D': { docs: '24,020', queries: '34,850', latency: '1.5s' },
+type Range = '7D' | '30D' | '90D'
+type AnalyticsData = {
+  range: Range
+  summary: {
+    documentsIngested: number
+    queries: number
+    queriesAnswered: number
+    indexedChunks: number | null
+    indexedDocuments: number
+    failedDocuments: number
+    searches: number
+    matchedSearches: number
+    syncRuns: number
+    completedSyncRuns: number
+  }
+  documentIngestion: { label: string; docs: number }[]
+  ingestion: { label: string; Indexed: number; Failed: number }[]
+  retrievalActivity: { label: string; queries: number }[]
+  sourceDistribution: { name: string; count: number; value: number; tone: ChartTone }[]
+  availability: {
+    documentIngestion: boolean
+    indexedChunks: boolean
+    ingestion: boolean
+    searches: boolean
+    answeredSearches: boolean
+    syncs: boolean
+    sources: boolean
+    answerAccuracy: boolean
+    retrievalLatency: boolean
+    retrievedCategories: boolean
+  }
 }
 
-function Stat({ icon, label, value, note, tag }: { icon: ReactNode; label: string; value: string; note: string; tag: 'case' | 'sample' }) {
+function Stat({ icon, label, value, note, tag }: { icon: ReactNode; label: string; value: string; note: string; tag?: 'case' }) {
   return (
     <Card className="flex flex-col gap-3 p-5">
-      <div className="flex items-center justify-between"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand">{icon}</span><DataTag kind={tag} /></div>
+      <div className="flex items-center justify-between"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand">{icon}</span>{tag && <DataTag kind={tag} />}</div>
       <p className="label">{label}</p>
       <CountUp key={value} value={value} className="text-[30px] font-semibold leading-none tracking-tightest" />
       <p className="text-[13px] text-ink-muted">{note}</p>
@@ -28,11 +54,35 @@ function Stat({ icon, label, value, note, tag }: { icon: ReactNode; label: strin
   )
 }
 
+function Unavailable({ detail, height = 240 }: { detail: string; height?: number }) {
+  return <div className="flex items-center justify-center rounded-2xl border border-dashed border-line px-5 text-center text-sm text-ink-muted" style={{ minHeight: height }}>Unavailable: {detail}</div>
+}
+
 export default function Analytics() {
-  const colors = useChartColors()
   const [range, setRange] = useState<Range>('30D')
-  const t = TOTALS[range]
-  const processing = useMemo(() => INGESTION[range].map((d, i) => ({ label: d.label, Indexed: Math.round(d.docs * 0.95), Failed: Math.max(1, Math.round(d.docs * (0.012 + ((i * 7) % 5) / 400))) })), [range])
+  const [data, setData] = useState<AnalyticsData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError('')
+    setData(null)
+    apiRequest<{ data: AnalyticsData }>(`/api/analytics?range=${range}`)
+      .then((response) => { if (active) setData(response.data) })
+      .catch((loadError) => {
+        if (active) setError(loadError instanceof ApiError ? loadError.message : 'Analytics could not be loaded.')
+      })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [range, refreshKey])
+
+  const selectedSource = data?.sourceDistribution.slice().sort((left, right) => right.value - left.value)[0]
+  const chunkNote = loading ? 'In the selected period · loading chunk totals' : data?.availability.indexedChunks
+    ? `In the selected period · ${data.summary.indexedChunks?.toLocaleString()} chunks overall`
+    : 'In the selected period · chunks overall unavailable'
 
   return (
     <div className="flex flex-col gap-6">
@@ -42,33 +92,43 @@ export default function Analytics() {
         actions={<Segmented label="Time range" value={range} onChange={setRange} options={[{ value: '7D', label: 'Last 7 days' }, { value: '30D', label: '30 days' }, { value: '90D', label: '90 days' }]} />}
       />
 
-      <motion.section variants={listVariants} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat icon={<FileStack size={18} />} label="Documents ingested" value={t.docs} note={`In the selected period · ${CASE_STUDY.chunks} chunks overall`} tag="sample" />
-        <Stat icon={<MessagesSquare size={18} />} label="AI queries performed" value={t.queries} note="Questions asked in the selected period" tag="sample" />
-        <Stat icon={<Target size={18} />} label="AI answer accuracy" value={CASE_STUDY.accuracy + '%'} note="Reviewer-verified answers" tag="case" />
-        <Stat icon={<Clock3 size={18} />} label="Median retrieval time" value={t.latency} note="From question to cited answer" tag="sample" />
+      {error && <div className="flex items-center justify-between gap-4 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><span>{error}</span><button className="btn-secondary !min-h-[36px]" onClick={() => setRefreshKey((current) => current + 1)}>Retry</button></div>}
+
+      <motion.section variants={listVariants} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Analytics summary">
+        <Stat icon={<FileStack size={18} />} label="Documents ingested" value={loading ? '—' : !data?.availability.documentIngestion ? 'Unavailable' : data.summary.documentsIngested.toLocaleString()} note={chunkNote} />
+        <Stat icon={<MessagesSquare size={18} />} label="AI queries performed" value={loading ? '—' : !data?.availability.searches ? 'Unavailable' : data.summary.queries.toLocaleString()} note="Questions asked in the selected period" />
+        <Stat icon={<Target size={18} />} label="AI answer accuracy" value="Unavailable" note="Reviewer-verified answers" tag="case" />
+        <Stat icon={<Clock3 size={18} />} label="Median retrieval time" value="Unavailable" note="From question to cited answer" />
       </motion.section>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card className="flex flex-col gap-5 p-6">
-          <CardHeader title="Document ingestion" subtitle={<span className="flex items-center gap-2">Documents ingested per period <DataTag kind="sample" /></span>} />
-          <BarTrend key={'i' + range} data={INGESTION[range]} dataKey="docs" name="Documents" height={250} />
+          <CardHeader title="Document ingestion" subtitle="Documents ingested per period" />
+          {loading ? <Unavailable detail="loading recorded ingestion data." /> : data?.availability.documentIngestion
+            ? <BarTrend key={'i' + range} data={data.documentIngestion} dataKey="docs" name="Documents" height={250} />
+            : <Unavailable detail="ingestion timestamps are not recorded." />}
         </Card>
         <Card className="flex flex-col gap-5 p-6">
-          <CardHeader title="AI answer accuracy" subtitle={<span className="flex items-center gap-2">Reviewer-verified answers over time · currently {CASE_STUDY.accuracy}% <DataTag kind="case" /></span>} />
-          <AccuracyLine key={'a' + range} data={QUERIES[range]} height={250} />
+          <CardHeader title="AI answer accuracy" subtitle={<span className="flex items-center gap-2">Reviewer-verified answers over time · currently Unavailable <DataTag kind="case" /></span>} />
+          <Unavailable detail="reviewer-verified accuracy history is not recorded." />
         </Card>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
-          <CardHeader title="Knowledge retrieval activity" subtitle={<span className="flex items-center gap-2">Queries answered per period <DataTag kind="sample" /></span>} />
-          <AreaTrend key={'q' + range} data={QUERIES[range]} dataKey="queries" name="Queries" height={240} />
+          <CardHeader title="Knowledge retrieval activity" subtitle="Queries answered per period" />
+          {loading ? <Unavailable detail="loading recorded search data." height={240} /> : data?.availability.answeredSearches
+            ? <AreaTrend key={'q' + range} data={data.retrievalActivity} dataKey="queries" name="Queries" height={240} />
+            : <Unavailable detail="search records do not include matched answers." height={240} />}
         </Card>
         <Card className="flex flex-col gap-5 p-6">
-          <CardHeader title="Source-wise distribution" subtitle={<span className="flex items-center gap-2">Share of indexed documents <DataTag kind="sample" /></span>} />
-          <Donut data={SOURCE_SPLIT} center="62%" centerSub="SharePoint" height={180} />
-          <Legend items={SOURCE_SPLIT.map((s) => ({ name: s.name, value: s.value + '%', tone: s.tone }))} />
+          <CardHeader title="Source-wise distribution" subtitle="Share of indexed documents" />
+          {loading ? <Unavailable detail="loading indexed document data." height={180} /> : data?.availability.sources && selectedSource ? (
+            <>
+              <Donut data={data.sourceDistribution} center={`${selectedSource.value}%`} centerSub={selectedSource.name} height={180} />
+              <Legend items={data.sourceDistribution.map((source) => ({ name: source.name, value: `${source.value}%`, tone: source.tone }))} />
+            </>
+          ) : <Unavailable detail="there are no indexed documents to calculate a source share." height={180} />}
         </Card>
       </div>
 
@@ -76,29 +136,21 @@ export default function Analytics() {
         <Card className="flex flex-col gap-5 p-6 lg:col-span-3">
           <CardHeader
             title="Processing trends"
-            subtitle={<span className="flex items-center gap-2">Indexed and failed documents per period <DataTag kind="sample" /></span>}
+            subtitle="Indexed and failed documents per period"
             right={<div className="flex gap-4 text-[13px] text-ink-2"><span className="flex items-center gap-1.5"><Swatch tone="brand" />Indexed</span><span className="flex items-center gap-1.5"><Swatch tone="warn" />Failed</span></div>}
           />
-          <StackedBars key={'p' + range} data={processing} keys={[{ key: 'Indexed', tone: 'brand' }, { key: 'Failed', tone: 'warn' }]} height={240} />
+          {loading ? <Unavailable detail="loading ingestion status history." height={240} /> : data?.availability.ingestion
+            ? <StackedBars key={'p' + range} data={data.ingestion} keys={[{ key: 'Indexed', tone: 'brand' }, { key: 'Failed', tone: 'warn' }]} height={240} />
+            : <Unavailable detail="ingestion status history is not recorded." height={240} />}
         </Card>
         <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
-          <CardHeader title="Most retrieved knowledge" subtitle={<span className="flex items-center gap-2">Share of cited documents by category <DataTag kind="sample" /></span>} />
-          <motion.ul variants={listVariants} className="flex flex-col gap-3.5">
-            {CATEGORIES.map((c, i) => (
-              <li key={c.name} className="grid grid-cols-[minmax(0,130px)_1fr_40px] items-center gap-3 text-sm">
-                <span className="truncate text-ink-2">{c.name}</span>
-                <span className="h-5 overflow-hidden rounded-md bg-canvas">
-                  <motion.span key={range} className="block h-full rounded-md" style={{ background: i === 0 ? colors.brand : colors.soft }} initial={{ width: 0 }} animate={{ width: (c.value / CATEGORIES[0].value) * 100 + '%' }} transition={{ duration: 0.8, delay: i * 0.06, ease }} />
-                </span>
-                <span className="text-right font-semibold tabular-nums">{c.value}%</span>
-              </li>
-            ))}
-          </motion.ul>
+          <CardHeader title="Most retrieved knowledge" subtitle="Share of cited documents by category" />
+          <Unavailable detail="cited documents are not recorded by category." height={190} />
         </Card>
       </div>
 
       <Section>
-        <p className="text-xs leading-relaxed text-ink-muted">The 84% answer accuracy and 500K+ document chunks come from the ArchiVault case study. All other analytics are illustrative sample data and are not connected to live systems.</p>
+        <p className="text-xs leading-relaxed text-ink-muted">Analytics values come from this workspace's recorded documents, ingestion status history, and search events. Metrics without supporting records are marked unavailable.</p>
       </Section>
     </div>
   )

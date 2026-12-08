@@ -12,6 +12,7 @@ export const COLLECTIONS = {
   analytics: 'analytics_snapshots',
   dashboardSummary: 'dashboard_summaries',
   teamMembers: 'team_members',
+  workspaceInvitations: 'workspace_invitations',
   permissions: 'permissions',
   activity: 'activity_events',
   notifications: 'notifications',
