@@ -4,7 +4,6 @@ import type { ChartTone } from './theme'
  * Mock data for the frontend demo.
  *
  * Two kinds of numbers live here:
- *  - CASE_STUDY: figures from the ArchiVault case study. Shown with a "Case study" tag.
  *  - Everything else: illustrative sample data. Shown with a "Sample" tag.
  * Nothing here is fetched from SharePoint, Google Drive or any live system.
  */

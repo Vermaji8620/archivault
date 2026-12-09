@@ -159,13 +159,13 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
           setCaseStudyAccuracy(accuracy)
           setCaseStudyError('')
         } else {
-          const message = 'Case study accuracy is unavailable.'
+          const message = 'Accuracy is unavailable.'
           setCaseStudyAccuracy(null)
           setCaseStudyError(message)
           errors.push(message)
         }
       } else {
-        const message = caseStudyResult.reason instanceof ApiError ? caseStudyResult.reason.message : 'Case study metrics could not be loaded.'
+        const message = caseStudyResult.reason instanceof ApiError ? caseStudyResult.reason.message : 'Metrics could not be loaded.'
         setCaseStudyAccuracy(null)
         setCaseStudyError(message)
         errors.push(message)
@@ -258,7 +258,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
           </span>}
         </Kpi>
         <Kpi icon={<Target size={18} />} label="AI Query Accuracy" value={caseStudyError || caseStudyAccuracy === null ? 'Unavailable' : `${caseStudyAccuracy}%`} tag="case" loading={loading}>
-          {caseStudyError || caseStudyAccuracy === null ? <span>Case study figure unavailable</span> : <Progress value={caseStudyAccuracy} className="mt-1" />}
+          {caseStudyError || caseStudyAccuracy === null ? <span>Figure unavailable</span> : <Progress value={caseStudyAccuracy} className="mt-1" />}
         </Kpi>
       </motion.section>
 
@@ -325,7 +325,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
 
       <Section>
         <p className="text-xs leading-relaxed text-ink-muted">
-          Workspace document totals, source distribution, indexed document and chunk trends, and processing statuses are calculated from persisted records. Search activity history is unavailable until searches include timestamps. AI query accuracy is a historical case study figure.
+          Workspace document totals, source distribution, indexed document and chunk trends, and processing statuses are calculated from persisted records. Search activity history is unavailable until searches include timestamps.
         </p>
       </Section>
     </div>

@@ -120,11 +120,9 @@ export function Pill({ children, tone = 'brand', dot = false, className }: { chi
   )
 }
 
-/** Marks where a number comes from: the case study, or illustrative sample data. */
+/** Marks illustrative sample data. */
 export function DataTag({ kind }: { kind: 'case' | 'sample' }) {
-  return kind === 'case' ? (
-    <Pill tone="brand" className="!px-2 !py-0.5 !text-[11px]">Case study</Pill>
-  ) : (
+  return kind === 'case' ? null : (
     <Pill tone="amber" className="!px-2 !py-0.5 !text-[11px]">Sample</Pill>
   )
 }

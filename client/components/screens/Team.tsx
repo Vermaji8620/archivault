@@ -193,7 +193,7 @@ export default function Team() {
               </dl>
               <div className="rounded-2xl bg-canvas p-4 text-[13px] leading-relaxed text-ink-2">
                 <span className="mb-1 flex items-center gap-2 font-semibold text-ink">Pilot program <DataTag kind="case" /></span>
-                ArchiVault currently has {CASE_STUDY.pilotCustomers} paying pilot customers. This is case-study information, not a count of this workspace's customers.
+                ArchiVault currently has {CASE_STUDY.pilotCustomers} paying pilot customers.
               </div>
             </Card>
 
