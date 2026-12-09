@@ -18,6 +18,13 @@ import { getIndexedChunkTotal } from '../../lib/document-metrics'
 interface OverviewDocument { id: string; source: string; status: string; indexed?: string | null; chunks?: number | null }
 interface DashboardSource { id: string; name: string; status: string }
 interface CaseStudy { facts?: { accuracy?: number } }
+interface QueryActivityPoint extends Record<string, string | number> { label: string; queries: number }
+interface AnalyticsQueryActivityResponse {
+  data: {
+    queryActivity: QueryActivityPoint[]
+    availability: { queryActivity: boolean }
+  }
+}
 const SOURCE_TONES: Record<string, ChartTone> = { sharepoint: 'brand', gdrive: 'soft', fileserver: 'softer' }
 const SOURCE_DISPLAY_ORDER: Record<string, number> = { sharepoint: 0, gdrive: 1, fileserver: 2 }
 
@@ -122,6 +129,9 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
   const [documentsError, setDocumentsError] = useState('')
   const [sourcesError, setSourcesError] = useState('')
   const [caseStudyError, setCaseStudyError] = useState('')
+  const [queryActivity, setQueryActivity] = useState<QueryActivityPoint[]>([])
+  const [queryActivityAvailable, setQueryActivityAvailable] = useState(false)
+  const [queryActivityLoading, setQueryActivityLoading] = useState(true)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
@@ -175,6 +185,20 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [reload])
+  useEffect(() => {
+    let active = true
+    setQueryActivityLoading(true)
+    apiRequest<AnalyticsQueryActivityResponse>(`/api/analytics?range=${range}`).then((result) => {
+      if (!active) return
+      setQueryActivity(result.data.queryActivity)
+      setQueryActivityAvailable(result.data.availability.queryActivity)
+    }).catch(() => {
+      if (!active) return
+      setQueryActivity([])
+      setQueryActivityAvailable(false)
+    }).finally(() => { if (active) setQueryActivityLoading(false) })
+    return () => { active = false }
+  }, [range, reload])
   const indexedDocuments = documents.filter((document) => document.status === 'Indexed')
   const indexedChunkTotal = getIndexedChunkTotal(documents)
   const indexedChunksComplete = indexedChunkTotal !== null
@@ -298,10 +322,12 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
               : <AreaTrend key={'c' + range} data={chunkTrend} dataKey="chunks" name="Chunks" height={200} />}
         </Card>
         <Card className="flex flex-col gap-4 p-6">
-          <CardHeader title="AI query activity" subtitle={`Timestamped searches · ${range} · from workspace records`} />
-          <div className="flex min-h-[200px] items-center justify-center text-center text-sm text-ink-muted">
-            Search activity history is unavailable because saved searches do not yet include timestamps.
-          </div>
+          <CardHeader title="AI query activity" subtitle={<span className="flex items-center gap-2">Questions asked · {range} <DataTag kind="sample" /></span>} />
+          {queryActivityLoading
+            ? <ChartSkeleton kind="area" height={200} />
+            : queryActivityAvailable
+              ? <AreaTrend key={'q' + range} data={queryActivity} dataKey="queries" name="Queries" height={200} />
+              : <div className="flex min-h-[200px] items-center justify-center text-center text-sm text-ink-muted">Search activity history is unavailable.</div>}
         </Card>
         <Card className="flex flex-col gap-4 p-6 lg:col-span-2 xl:col-span-1">
           <CardHeader title="Document processing status" subtitle="Across all sources · from this workspace" right={<Link href="/documents" className="text-[13px] font-medium text-brand-600 hover:underline">View all</Link>} />

@@ -50,6 +50,13 @@ function isAccuracyHistory(value) {
   ));
 }
 
+function isQueryActivity(value) {
+  return Array.isArray(value) && value.length > 0 && value.every((point) => (
+    point && typeof point.label === 'string' && point.label.trim()
+      && typeof point.queries === 'number' && Number.isFinite(point.queries) && point.queries >= 0
+  ));
+}
+
 function isCategoryData(value) {
   return Array.isArray(value) && value.length > 0 && value.every((category) => (
     category && typeof category.name === 'string' && category.name.trim() && isValidAccuracy(category.value)
@@ -228,6 +235,11 @@ router.get('/analytics', async (req, res, next) => {
     const accuracyHistory = hasAccuracyHistory
       ? accuracyHistoryCandidate.map(({ accuracy }, index) => ({ label: buckets[index].label, accuracy }))
       : [];
+    const queryActivityCandidate = analyticsSnapshot?.payload?.queries?.[range];
+    const hasQueryActivity = isQueryActivity(queryActivityCandidate);
+    const queryActivity = hasQueryActivity
+      ? queryActivityCandidate.map(({ label, queries }) => ({ label, queries }))
+      : [];
     const categoriesCandidate = analyticsSnapshot?.payload?.categories;
     const hasRetrievedCategories = isCategoryData(categoriesCandidate);
     const retrievedCategories = hasRetrievedCategories
@@ -255,6 +267,7 @@ router.get('/analytics', async (req, res, next) => {
       ingestion: buckets.map(({ label, Indexed, Failed }) => ({ label, Indexed, Failed })),
       searches: buckets.map(({ label, searches: count }) => ({ label, searches: count })),
       retrievalActivity: buckets.map(({ label, answered }) => ({ label, queries: answered })),
+      queryActivity,
       accuracyHistory,
       retrievedCategories,
       syncs: buckets.map(({ label, Completed, SyncFailed, Running, Cancelled }) => ({ label, Completed, Failed: SyncFailed, Running, Cancelled })),
@@ -265,6 +278,7 @@ router.get('/analytics', async (req, res, next) => {
         ingestion: hasIngestionTimestamps,
         searches: totalSearchEvents > 0,
         answeredSearches: totalSearchEvents > 0,
+        queryActivity: hasQueryActivity,
         syncs: syncEvents.length > 0,
         sources: totalSourceDocs > 0,
         answerAccuracy: hasAnswerAccuracy,
