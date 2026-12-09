@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlertCircle, ArrowUpRight, Clock, FileSearch, Filter, History, Loader2, RotateCcw, Search, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Card, FileBadge, PageHeader, Section, Segmented, SourceIcon, cx } from '../ui'
+import { Card, FileBadge, PageHeader, Section, Segmented, Skeleton, SourceIcon, cx } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import type { DocType } from '../../lib/data'
@@ -81,25 +81,32 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   const [dateFilter, setDateFilter] = useState<DateFilter>('any')
   const [showFilters, setShowFilters] = useState(false)
   const [sources, setSources] = useState<ApiSource[]>([])
+  const [sourcesLoading, setSourcesLoading] = useState(true)
   const [recent, setRecent] = useState<RecentSearch[]>([])
+  const [recentLoading, setRecentLoading] = useState(true)
   const [recentError, setRecentError] = useState('')
   const initialQueryHandled = useRef<string | null>(null)
 
   const loadRecent = useCallback(async () => {
+    setRecentLoading(true)
     try {
       const result = await apiRequest<ApiList<RecentSearch>>('/api/recent-searches')
       setRecent(result.data)
       setRecentError('')
     } catch (loadError) {
       setRecentError(loadError instanceof ApiError ? loadError.message : 'Recent searches could not be loaded.')
+    } finally {
+      setRecentLoading(false)
     }
   }, [])
 
   useEffect(() => {
     let active = true
+    setSourcesLoading(true)
     apiRequest<ApiList<ApiSource>>('/api/sources')
       .then(({ data }) => { if (active) setSources(data) })
       .catch(() => { if (active) setSources([]) })
+      .finally(() => { if (active) setSourcesLoading(false) })
     void loadRecent()
     return () => { active = false }
   }, [loadRecent])
@@ -207,7 +214,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
               <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-line bg-surface px-5 py-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="label">Source</span>
-                  <Segmented label="Source filter" size="sm" value={sourceFilter} onChange={setSourceFilter} options={[{ value: 'all', label: 'All' }, ...sources.map((source) => ({ value: source.id, label: source.name }))]} />
+                  {sourcesLoading ? <div role="status" aria-label="Loading source filters" className="flex gap-2"><Skeleton className="h-8 w-12 rounded-full" /><Skeleton className="h-8 w-20 rounded-full" /><Skeleton className="h-8 w-24 rounded-full" /></div> : <Segmented label="Source filter" size="sm" value={sourceFilter} onChange={setSourceFilter} options={[{ value: 'all', label: 'All' }, ...sources.map((source) => ({ value: source.id, label: source.name }))]} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="label">Indexed</span>
@@ -237,7 +244,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
           </Card>
           <Card className="p-6" hover={false}>
             <h2 className="flex items-center gap-2 text-[17px] font-semibold"><History size={17} className="text-ink-muted" /> Recent searches</h2>
-            {recentError ? <p className="mt-4 text-sm text-warn">{recentError}</p> : recent.length ? (
+            {recentLoading ? <div role="status" aria-label="Loading recent searches" className="mt-4 flex flex-col gap-1">{[0, 1, 2, 3].map((item) => <div key={item} aria-hidden="true" className="flex items-start gap-3 rounded-xl px-2 py-3"><Skeleton className="mt-0.5 h-4 w-4 flex-none rounded-full" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-full" /><Skeleton className="h-2.5 w-3/5" /></span></div>)}</div> : recentError ? <p className="mt-4 text-sm text-warn">{recentError}</p> : recent.length ? (
               <ul className="mt-4 flex flex-col">
                 {recent.map((item) => (
                   <li key={item.key}>
@@ -260,15 +267,12 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
             </div>
 
             {loading ? (
-              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-8 rounded-2xl border border-line bg-surface p-5" aria-live="polite">
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-8 rounded-2xl border border-line bg-surface p-5" role="status" aria-label="Searching stored passages">
                 <div className="flex items-center gap-3 text-sm font-medium text-ink-2"><Loader2 size={18} className="animate-spin text-brand" /> Searching indexed document text…</div>
-                <div className="mt-5 flex flex-col gap-3">
-                  <p className="flex items-center gap-2 text-xs text-ink-muted"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" /> Matching stored passages to your query</p>
-                  {[92, 78, 64].map((width) => (
-                    <div key={width} className="relative h-3 overflow-hidden rounded-full bg-line-soft" style={{ width: width + '%' }}>
-                      <motion.div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-surface-2 to-transparent" animate={{ x: ['-100%', '300%'] }} transition={{ duration: 1.4, repeat: Infinity, ease: 'linear' }} />
-                    </div>
-                  ))}
+                <div aria-hidden="true" className="mt-5 flex gap-3"><Skeleton className="h-9 w-9 flex-none rounded-xl" /><div className="flex flex-1 flex-col gap-3"><Skeleton className="h-3 w-2/5" /><Skeleton className="mt-2 h-4 w-4/5" /><Skeleton className="h-3 w-3/5" /></div></div>
+                <div className="mt-6 border-t border-line-soft pt-5">
+                  <div aria-hidden="true" className="mb-4 flex items-center gap-2"><Skeleton className="h-4 w-4 rounded-full" /><Skeleton className="h-3 w-48" /></div>
+                  <div aria-hidden="true" className="grid grid-cols-1 gap-3 md:grid-cols-2">{[0, 1, 2, 3].map((item) => <div key={item} className="flex min-h-[104px] gap-3 rounded-2xl border border-line p-4"><Skeleton className="h-6 w-6 flex-none rounded-md" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-4/5" /><Skeleton className="h-2.5 w-3/5" /><Skeleton className="mt-2 h-2.5 w-20" /></span></div>)}</div>
                 </div>
               </motion.div>
             ) : error ? (
@@ -368,6 +372,8 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                     <Link href={'/documents?documentId=' + encodeURIComponent(selected.documentId)} className="btn-primary w-full">Open in Documents <ArrowUpRight size={16} /></Link>
                   </div>
                 </motion.aside>
+              ) : loading ? (
+                <div role="status" aria-label="Loading document preview" className="card hidden flex-col gap-5 p-5 xl:flex"><span className="sr-only">Loading document preview</span><div className="flex items-center gap-3"><Skeleton className="h-12 w-12 rounded-xl" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-4/5" /><Skeleton className="h-2.5 w-3/5" /></span></div><div className="grid grid-cols-[auto_1fr] gap-3"><Skeleton className="h-3 w-16" /><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-16" /><Skeleton className="h-3 w-20" /></div><div className="flex flex-col gap-2 rounded-2xl border border-line p-4"><Skeleton className="h-2.5 w-20" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-4/5" /></div><Skeleton className="h-11 w-full rounded-full" /></div>
               ) : (
                 <motion.div
                   key="empty"

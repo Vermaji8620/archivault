@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Building2, Check, MailPlus, Minus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, cx, useToast } from '../ui'
+import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, Skeleton, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList, AuthRole } from '../../lib/api'
 import { CASE_STUDY, PERMISSIONS } from '../../lib/data'
@@ -38,6 +38,28 @@ function readableDate(value: string | null) {
   if (!value) return '—'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+}
+
+function TeamLoading() {
+  return (
+    <div role="status" aria-label="Loading workspace and team" className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card hover={false} className="flex flex-col gap-5 p-6">
+          <div className="flex items-center gap-3.5"><Skeleton className="h-12 w-12 rounded-2xl" /><div className="flex flex-col gap-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-28" /></div></div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm">{['Plan', 'Members', 'Data region', 'Created', 'Sources'].map((label) => <div key={label} className="contents"><dt className="text-ink-muted">{label}</dt><dd><Skeleton className="h-4 w-28" /></dd></div>)}</dl>
+          <div className="rounded-2xl bg-canvas p-4"><Skeleton className="h-3 w-32" /><Skeleton className="mt-3 h-3 w-full" /><Skeleton className="mt-2 h-3 w-4/5" /></div>
+        </Card>
+        <Card hover={false} className="flex flex-col gap-5 p-6 lg:col-span-2">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex flex-col gap-2"><h2 className="text-[17px] font-semibold">Team members</h2><Skeleton className="h-3 w-32" /></div><Skeleton className="h-10 w-full rounded-full sm:w-56" /></div>
+          <div className="overflow-x-auto"><table aria-hidden="true" className="w-full min-w-[620px] text-sm"><thead><tr className="text-left text-xs text-ink-muted">{['Member', 'Team', 'Role', 'Last active', ''].map((heading, index) => <th key={index} className="pb-3 font-semibold">{heading}</th>)}</tr></thead><tbody>{[0, 1, 2, 3, 4].map((row) => <tr key={row} className="border-t border-line-soft"><td className="py-3 pr-3"><div className="flex items-center gap-3"><Skeleton className="h-9 w-9 flex-none rounded-full" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-40" /></span></div></td><td className="py-3 pr-3"><Skeleton className="h-3 w-28" /></td><td className="py-3 pr-3"><Skeleton className="h-9 w-[120px] rounded-full" /></td><td className="py-3 pr-3"><Skeleton className="h-3 w-20" /></td><td className="py-3"><Skeleton className="ml-auto h-9 w-9 rounded-full" /></td></tr>)}</tbody></table></div>
+        </Card>
+      </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <Card hover={false} className="flex flex-col gap-5 p-6 lg:col-span-3"><CardHeader title="Roles and permissions" subtitle="What each role can do in this workspace" /><div className="flex flex-col gap-4">{[0, 1, 2, 3, 4, 5].map((row) => <div key={row} className="flex items-center justify-between border-t border-line-soft pt-3"><Skeleton className="h-3 w-44" /><div className="flex gap-6">{[0, 1, 2].map((cell) => <Skeleton key={cell} className="h-6 w-6 rounded-full" />)}</div></div>)}</div></Card>
+        <Card hover={false} className="flex flex-col gap-5 p-6 lg:col-span-2"><CardHeader title="Activity history" subtitle="Recent workspace events" /><div className="flex flex-col gap-5">{[0, 1, 2, 3].map((row) => <div key={row} className="flex gap-3"><Skeleton className="h-9 w-9 flex-none rounded-full" /><span className="flex flex-1 flex-col gap-2 pt-1"><Skeleton className="h-3 w-full" /><Skeleton className="h-2.5 w-20" /></span></div>)}</div></Card>
+      </div>
+    </div>
+  )
 }
 
 export default function Team() {
@@ -154,7 +176,7 @@ export default function Team() {
 
       {error && <div className="flex items-center justify-between gap-4 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><span>{error}</span><button className="btn-secondary !min-h-[36px]" onClick={() => void loadData()}><RefreshCw size={14} /> Retry</button></div>}
 
-      {loading ? <div className="grid grid-cols-1 gap-4 lg:grid-cols-3" aria-live="polite"><Card className="h-72 animate-pulse bg-surface-2" hover={false}><span className="sr-only">Loading workspace members</span></Card><Card className="h-72 animate-pulse bg-surface-2 lg:col-span-2" hover={false}><span className="sr-only">Loading team records</span></Card></div> : (
+      {loading ? <TeamLoading /> : (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <Card className="flex flex-col gap-5 p-6">

@@ -5,7 +5,7 @@ import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronsUpDown, Eye, Folder, FolderOpen, LayoutGrid, List, RefreshCw, Search, Sparkles, Upload, UploadCloud, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segmented, SourceIcon, StatusBadge, cx, useToast } from '../ui'
+import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segmented, Skeleton, SourceIcon, StatusBadge, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import { SOURCE_LABEL, formatDate } from '../../lib/data'
@@ -63,6 +63,27 @@ function normalizeDocument(document: ApiDocument): Doc {
     excerpt: document.excerpt ?? '',
     tags: document.tags ?? [],
   }
+}
+
+function DocumentListSkeleton() {
+  return (
+    <div role="status" aria-label="Loading documents" className="overflow-x-auto rounded-2xl border border-line-soft">
+      <span className="sr-only">Loading documents</span>
+      <table aria-hidden="true" className="w-full min-w-[50rem] table-fixed border-collapse text-sm">
+        <thead><tr className="bg-canvas/70 text-left text-xs text-ink-muted"><th className="px-4 py-3">Document Name</th><th className="w-[6.25rem] px-4 py-3">File Type</th><th className="w-[8.5rem] px-4 py-3">Data Source</th><th className="w-[7.75rem] px-4 py-3">Date Indexed</th><th className="w-[9.5rem] px-4 py-3">Processing Status</th><th className="w-[9.5rem] px-4 py-3 text-right">Actions</th></tr></thead>
+        <tbody>{[0, 1, 2, 3, 4].map((row) => <tr key={row} className="border-t border-line-soft"><td className="px-4 py-3"><div className="flex items-center gap-3"><Skeleton className="h-10 w-10 flex-none rounded-xl" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-3/5" /><Skeleton className="h-2.5 w-2/5" /></span></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-10" /></td><td className="px-4 py-3"><div className="flex items-center gap-2"><Skeleton className="h-7 w-7 rounded-full" /><Skeleton className="h-3 w-20" /></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-20" /></td><td className="px-4 py-3"><Skeleton className="h-6 w-24 rounded-full" /></td><td className="px-4 py-3"><div className="flex justify-end gap-1"><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /></div></td></tr>)}</tbody>
+      </table>
+    </div>
+  )
+}
+
+function DocumentGridSkeleton() {
+  return (
+    <div role="status" aria-label="Loading documents" className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <span className="sr-only">Loading documents</span>
+      {[0, 1, 2, 3, 4, 5].map((item) => <div key={item} aria-hidden="true" className="card flex min-h-[206px] flex-col gap-4 p-4"><div className="flex items-start justify-between gap-3"><Skeleton className="h-12 w-12 rounded-xl" /><Skeleton className="h-6 w-20 rounded-full" /></div><div className="flex flex-col gap-2"><Skeleton className="h-4 w-4/5" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-3/4" /></div><div className="mt-auto flex items-center justify-between border-t border-line-soft pt-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-20" /></div></div>)}
+    </div>
+  )
 }
 
 export default function Documents({ requestedDocumentId }: { requestedDocumentId?: string } = {}) {
@@ -340,7 +361,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
           </div>
 
           <div className="mt-4 flex items-center justify-between text-[13px] text-ink-muted">
-            <span><strong className="font-semibold text-ink">{folder ?? { all: 'All Documents', recent: 'Recent', shared: 'Shared', archived: 'Archived' }[tab]}</strong> · {rows.length} document{rows.length === 1 ? '' : 's'}</span>
+            <span><strong className="font-semibold text-ink">{folder ?? { all: 'All Documents', recent: 'Recent', shared: 'Shared', archived: 'Archived' }[tab]}</strong> · {loading ? 'Loading documents…' : `${rows.length} document${rows.length === 1 ? '' : 's'}`}</span>
             {filtered && <button onClick={clear} className="font-medium text-brand-600 hover:underline">Clear filters</button>}
           </div>
 
@@ -348,7 +369,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
             {loadError ? (
               <EmptyState icon={<Search size={22} />} title="Documents unavailable" body={loadError} action={<button className="btn-secondary" onClick={() => setReload((n) => n + 1)}>Try again</button>} />
             ) : loading ? (
-              <div className="rounded-2xl border border-line-soft p-8 text-center text-sm text-ink-muted" role="status">Loading documents…</div>
+              view === 'list' ? <DocumentListSkeleton /> : <DocumentGridSkeleton />
             ) : rows.length === 0 ? (
               <EmptyState icon={<Search size={22} />} title="No documents match" body="Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead." action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
             ) : view === 'list' ? (

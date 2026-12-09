@@ -3,7 +3,7 @@
 import { AnimatePresence, animate, motion, useInView, useReducedMotion } from 'framer-motion'
 import { CheckCircle2, Cloud, Building2, Server, Database, Loader2, X } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { ease, itemVariants, spring } from '../../lib/motion'
 import type { DocStatus, DocType, SourceId } from '../../lib/data'
 
@@ -70,6 +70,10 @@ export function Section({ children, className }: { children: ReactNode; classNam
       {children}
     </motion.section>
   )
+}
+
+export function Skeleton({ className, style }: { className: string; style?: CSSProperties }) {
+  return <span aria-hidden="true" className={cx('block animate-pulse rounded-md bg-line-soft', className)} style={style} />
 }
 
 export function CardHeader({ title, subtitle, right }: { title: string; subtitle?: ReactNode; right?: ReactNode }) {

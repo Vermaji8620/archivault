@@ -4,9 +4,9 @@ import { motion } from 'framer-motion'
 import { Clock3, FileStack, MessagesSquare, Target } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AreaTrend, BarTrend, Donut, Legend, StackedBars, Swatch } from '../charts'
+import { AreaTrend, BarTrend, ChartSkeleton, Donut, DonutSkeleton, Legend, StackedBars, Swatch } from '../charts'
 import type { ChartTone } from '../../lib/theme'
-import { Card, CardHeader, CountUp, DataTag, PageHeader, Section, Segmented } from '../ui'
+import { Card, CardHeader, CountUp, DataTag, PageHeader, Section, Segmented, Skeleton } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import { listVariants } from '../../lib/motion'
 
@@ -43,13 +43,13 @@ type AnalyticsData = {
   }
 }
 
-function Stat({ icon, label, value, note, tag }: { icon: ReactNode; label: string; value: string; note: string; tag?: 'case' }) {
+function Stat({ icon, label, value, note, tag, loading = false }: { icon: ReactNode; label: string; value: string; note: string; tag?: 'case'; loading?: boolean }) {
   return (
     <Card className="flex flex-col gap-3 p-5">
       <div className="flex items-center justify-between"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand">{icon}</span>{tag && <DataTag kind={tag} />}</div>
       <p className="label">{label}</p>
-      <CountUp key={value} value={value} className="text-[30px] font-semibold leading-none tracking-tightest" />
-      <p className="text-[13px] text-ink-muted">{note}</p>
+      {loading ? <Skeleton className="h-8 w-24" /> : <CountUp key={value} value={value} className="text-[30px] font-semibold leading-none tracking-tightest" />}
+      {loading ? <Skeleton className="h-3 w-4/5" /> : <p className="text-[13px] text-ink-muted">{note}</p>}
     </Card>
   )
 }
@@ -95,8 +95,8 @@ export default function Analytics() {
       {error && <div className="flex items-center justify-between gap-4 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><span>{error}</span><button className="btn-secondary !min-h-[36px]" onClick={() => setRefreshKey((current) => current + 1)}>Retry</button></div>}
 
       <motion.section variants={listVariants} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Analytics summary">
-        <Stat icon={<FileStack size={18} />} label="Documents ingested" value={loading ? '—' : !data?.availability.documentIngestion ? 'Unavailable' : data.summary.documentsIngested.toLocaleString()} note={chunkNote} />
-        <Stat icon={<MessagesSquare size={18} />} label="AI queries performed" value={loading ? '—' : !data?.availability.searches ? 'Unavailable' : data.summary.queries.toLocaleString()} note="Questions asked in the selected period" />
+        <Stat icon={<FileStack size={18} />} label="Documents ingested" value={!data?.availability.documentIngestion ? 'Unavailable' : data.summary.documentsIngested.toLocaleString()} note={chunkNote} loading={loading} />
+        <Stat icon={<MessagesSquare size={18} />} label="AI queries performed" value={!data?.availability.searches ? 'Unavailable' : data.summary.queries.toLocaleString()} note="Questions asked in the selected period" loading={loading} />
         <Stat icon={<Target size={18} />} label="AI answer accuracy" value="Unavailable" note="Reviewer-verified answers" tag="case" />
         <Stat icon={<Clock3 size={18} />} label="Median retrieval time" value="Unavailable" note="From question to cited answer" />
       </motion.section>
@@ -104,7 +104,7 @@ export default function Analytics() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card className="flex flex-col gap-5 p-6">
           <CardHeader title="Document ingestion" subtitle="Documents ingested per period" />
-          {loading ? <Unavailable detail="loading recorded ingestion data." /> : data?.availability.documentIngestion
+          {loading ? <ChartSkeleton kind="bar" height={250} /> : data?.availability.documentIngestion
             ? <BarTrend key={'i' + range} data={data.documentIngestion} dataKey="docs" name="Documents" height={250} />
             : <Unavailable detail="ingestion timestamps are not recorded." />}
         </Card>
@@ -117,13 +117,13 @@ export default function Analytics() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="flex flex-col gap-5 p-6 lg:col-span-2">
           <CardHeader title="Knowledge retrieval activity" subtitle="Queries answered per period" />
-          {loading ? <Unavailable detail="loading recorded search data." height={240} /> : data?.availability.answeredSearches
+          {loading ? <ChartSkeleton kind="area" height={240} /> : data?.availability.answeredSearches
             ? <AreaTrend key={'q' + range} data={data.retrievalActivity} dataKey="queries" name="Queries" height={240} />
             : <Unavailable detail="search records do not include matched answers." height={240} />}
         </Card>
         <Card className="flex flex-col gap-5 p-6">
           <CardHeader title="Source-wise distribution" subtitle="Share of indexed documents" />
-          {loading ? <Unavailable detail="loading indexed document data." height={180} /> : data?.availability.sources && selectedSource ? (
+          {loading ? <><DonutSkeleton size={150} /><div className="flex flex-col gap-2 px-3">{[0, 1, 2].map((item) => <div key={item} className="flex items-center justify-between"><Skeleton className="h-3 w-28" /><Skeleton className="h-3 w-10" /></div>)}</div></> : data?.availability.sources && selectedSource ? (
             <>
               <Donut data={data.sourceDistribution} center={`${selectedSource.value}%`} centerSub={selectedSource.name} height={180} />
               <Legend items={data.sourceDistribution.map((source) => ({ name: source.name, value: `${source.value}%`, tone: source.tone }))} />
@@ -139,7 +139,7 @@ export default function Analytics() {
             subtitle="Indexed and failed documents per period"
             right={<div className="flex gap-4 text-[13px] text-ink-2"><span className="flex items-center gap-1.5"><Swatch tone="brand" />Indexed</span><span className="flex items-center gap-1.5"><Swatch tone="warn" />Failed</span></div>}
           />
-          {loading ? <Unavailable detail="loading ingestion status history." height={240} /> : data?.availability.ingestion
+          {loading ? <ChartSkeleton kind="stacked" height={240} /> : data?.availability.ingestion
             ? <StackedBars key={'p' + range} data={data.ingestion} keys={[{ key: 'Indexed', tone: 'brand' }, { key: 'Failed', tone: 'warn' }]} height={240} />
             : <Unavailable detail="ingestion status history is not recorded." height={240} />}
         </Card>

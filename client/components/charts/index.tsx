@@ -4,8 +4,42 @@ import { useReducedMotion } from 'framer-motion'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useChartColors } from '../../lib/theme'
 import type { ChartTone } from '../../lib/theme'
+import { Skeleton } from '../ui'
 
 type Datum = Record<string, string | number>
+
+export function ChartSkeleton({ height = 240, kind = 'area' }: { height?: number; kind?: 'area' | 'bar' | 'stacked' }) {
+  const bars = kind === 'stacked' ? [38, 56, 42, 74, 60, 88, 68, 48, 80, 57] : [38, 56, 42, 74, 60, 88, 68, 48, 80, 57, 72, 45]
+  return (
+    <div role="status" aria-label="Loading chart" className="relative box-border w-full px-12 pb-7 pt-3" style={{ height }}>
+      <span className="sr-only">Loading chart</span>
+      <div aria-hidden="true" className="absolute inset-x-10 bottom-8 top-3 flex flex-col justify-between">
+        {[0, 1, 2, 3].map((line) => <span key={line} className="border-t border-line-soft" />)}
+      </div>
+      {kind === 'area' ? (
+        <svg aria-hidden="true" viewBox="0 0 400 180" preserveAspectRatio="none" className="absolute inset-x-10 bottom-8 top-3 h-[calc(100%-2.75rem)] w-[calc(100%-5rem)]">
+          <path d="M0 150 C35 140 40 105 75 115 S125 85 155 102 S205 45 240 70 S290 85 320 54 S365 62 400 15" fill="none" stroke="currentColor" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" className="text-line-soft animate-pulse" />
+        </svg>
+      ) : (
+        <div aria-hidden="true" className="absolute inset-x-12 bottom-8 top-3 flex items-end justify-around gap-2">
+          {bars.map((bar, index) => <span key={index} className="flex h-full w-full max-w-8 flex-col justify-end"><Skeleton className="w-full rounded-t-md" style={{ height: `${kind === 'stacked' ? 100 - bar : bar}%` }} />{kind === 'stacked' && <Skeleton className="w-full rounded-t-md bg-line" style={{ height: `${bar}%` }} />}</span>)}
+        </div>
+      )}
+      <div aria-hidden="true" className="absolute inset-x-10 bottom-1 flex justify-between"><Skeleton className="h-2 w-8" /><Skeleton className="h-2 w-8" /><Skeleton className="h-2 w-8" /><Skeleton className="h-2 w-8" /></div>
+    </div>
+  )
+}
+
+export function DonutSkeleton({ size = 180 }: { size?: number }) {
+  return (
+    <div role="status" aria-label="Loading chart" className="flex w-full flex-col items-center justify-center gap-5" style={{ minHeight: size + 44 }}>
+      <span className="sr-only">Loading chart</span>
+      <span aria-hidden="true" className="relative flex items-center justify-center rounded-full border-[18px] border-line-soft animate-pulse" style={{ width: size, height: size }}>
+        <span className="flex flex-col items-center gap-2"><Skeleton className="h-5 w-14" /><Skeleton className="h-2.5 w-20" /></span>
+      </span>
+    </div>
+  )
+}
 
 function TooltipBox({ active, payload, label, unit }: { active?: boolean; payload?: { name?: string; value?: number | string; color?: string }[]; label?: string; unit?: string }) {
   if (!active || !payload?.length) return null

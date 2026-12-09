@@ -3,7 +3,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown, KeyRound, Link2, Loader2, Lock, Plus, RefreshCw, Rows3, Server } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Card, DataTag, Modal, PageHeader, Pill, Progress, Section, SourceIcon, cx, useToast } from '../ui'
+import { Card, DataTag, Modal, PageHeader, Pill, Progress, Section, Skeleton, SourceIcon, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import type { SourceId } from '../../lib/data'
@@ -81,6 +81,17 @@ function statusPill(s: Src) {
   if (s.status === 'syncing') return <Pill tone="info" dot>Syncing</Pill>
   if (s.status === 'connecting') return <Pill tone="info" dot>Connecting</Pill>
   return <Pill tone="neutral" dot>Not connected</Pill>
+}
+
+function SourceCardSkeleton() {
+  return (
+    <Card hover={false} className="flex flex-col gap-5 p-6">
+      <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3.5"><Skeleton className="h-[52px] w-[52px] rounded-2xl" /><div className="flex flex-col gap-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-24" /></div></div><Skeleton className="h-6 w-24 rounded-full" /></div>
+      <div className="flex flex-col gap-2"><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-4/5" /></div>
+      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-line-soft bg-canvas/70 p-4"><div className="flex flex-col gap-2"><Skeleton className="h-2.5 w-28" /><Skeleton className="h-3.5 w-20" /></div><div className="flex flex-col gap-2"><Skeleton className="h-2.5 w-24" /><Skeleton className="h-3.5 w-12" /></div><div className="col-span-2 flex flex-col gap-2"><div className="flex justify-between"><Skeleton className="h-2.5 w-20" /><Skeleton className="h-2.5 w-8" /></div><Skeleton className="h-2 w-full rounded-full" /></div></div>
+      <div className="flex gap-3"><Skeleton className="h-11 flex-1 rounded-full" /><Skeleton className="h-11 flex-1 rounded-full" /></div>
+    </Card>
+  )
 }
 
 export default function Sources() {
@@ -267,8 +278,8 @@ export default function Sources() {
         ].map((k) => (
             <div key={k.label} className="card flex flex-col gap-2 p-5">
             <div className="flex items-center justify-between"><span className="label">{k.label}</span>{k.tag && <DataTag kind={k.tag} />}</div>
-            <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loading || loadError ? '—' : k.value}</span>
-            <span className="text-[13px] text-ink-muted">{loading ? 'Loading source data…' : loadError ? 'Source data unavailable' : k.note}</span>
+            {loading ? <Skeleton className="h-9 w-28" /> : <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loadError ? '—' : k.value}</span>}
+            {loading ? <Skeleton className="h-3 w-4/5" /> : <span className="text-[13px] text-ink-muted">{loadError ? 'Source data unavailable' : k.note}</span>}
           </div>
         ))}
       </Section>
@@ -276,7 +287,7 @@ export default function Sources() {
       {loadError ? (
         <div role="alert"><Card hover={false} className="p-6 text-center"><p className="font-semibold">Data sources unavailable</p><p className="mt-2 text-sm text-ink-muted">{loadError}</p><button className="btn-secondary mt-4" onClick={() => setReload((n) => n + 1)}>Try again</button></Card></div>
       ) : loading ? (
-        <div role="status"><Card hover={false} className="p-8 text-center text-sm text-ink-muted">Loading data sources…</Card></div>
+        <div role="status" aria-label="Loading data sources" className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3"><span className="sr-only">Loading data sources</span>{[0, 1, 2].map((item) => <SourceCardSkeleton key={item} />)}</div>
       ) : sources.length === 0 ? (
         <Card hover={false} className="p-8 text-center"><p className="font-semibold">No data sources found</p><p className="mt-2 text-sm text-ink-muted">Connectors will appear here when they are added to the workspace.</p></Card>
       ) : <motion.div variants={listVariants} className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
