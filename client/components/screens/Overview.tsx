@@ -305,7 +305,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
           </div>
         </Card>
         <Card className="flex flex-col gap-4 p-6 lg:col-span-2 xl:col-span-1">
-          <CardHeader title="Document processing status" subtitle="Current document records · from this workspace" right={<Link href="/documents" className="text-[13px] font-medium text-brand-600 hover:underline">View all</Link>} />
+          <CardHeader title="Document processing status" subtitle="Across all sources · from this workspace" right={<Link href="/documents" className="text-[13px] font-medium text-brand-600 hover:underline">View all</Link>} />
           {loading ? <p className="py-10 text-center text-sm text-ink-muted">Loading document statuses…</p>
             : documentsError ? <p className="py-10 text-center text-sm text-ink-muted">Document status counts unavailable.</p>
               : <motion.ul variants={listVariants} className="flex flex-col gap-4">
