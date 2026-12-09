@@ -9,7 +9,7 @@ import { SearchEvent } from '../models/SearchEvent.js';
 import { Session } from '../models/Session.js';
 import { Source } from '../models/Source.js';
 import { SourceSyncEvent } from '../models/SourceSyncEvent.js';
-import { User, USER_ROLES } from '../models/User.js';
+import { User, USER_ROLES, normalizeUserRole } from '../models/User.js';
 import { WorkspaceInvitation } from '../models/WorkspaceInvitation.js';
 import { modelFor } from '../models/SeedRecord.js';
 
@@ -230,7 +230,7 @@ router.get('/analytics', async (req, res, next) => {
 
 function publicMember(user) {
   return {
-    id: String(user._id), name: user.name, email: user.email, role: user.role,
+    id: String(user._id), name: user.name, email: user.email, role: normalizeUserRole(user.role) || 'viewer',
     team: user.team || '—', status: 'Active', last: user.lastLoginAt || null,
   };
 }
@@ -239,7 +239,7 @@ function publicInvitation(invitation) {
   const name = invitation.email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
   return {
     id: String(invitation._id), invitationId: String(invitation._id), name,
-    email: invitation.email, role: invitation.role, team: invitation.team?.trim() || 'Unassigned', status: 'Invited', last: null,
+    email: invitation.email, role: normalizeUserRole(invitation.role) || 'viewer', team: invitation.team?.trim() || 'Unassigned', status: 'Invited', last: null,
   };
 }
 
@@ -260,9 +260,9 @@ router.get('/team', async (req, res, next) => {
 router.post('/team/invitations', async (req, res, next) => {
   try {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const role = typeof req.body?.role === 'string' ? req.body.role : 'member';
+    const role = normalizeUserRole(typeof req.body?.role === 'string' ? req.body.role : 'viewer');
     if (email.length > 254 || !/^\S+@\S+\.\S+$/.test(email)) return fail(res, 400, 'Enter a valid work email.');
-    if (!USER_ROLES.includes(role)) return fail(res, 400, 'Choose a supported role label.');
+    if (!role || !USER_ROLES.includes(role)) return fail(res, 400, 'Choose a supported role label.');
     await connectDatabase();
     const currentUser = await User.findOne({ email }).select('_id').lean();
     if (currentUser) return fail(res, 409, 'This email already belongs to an account.');
@@ -301,12 +301,13 @@ router.delete('/team/invitations/:id', async (req, res, next) => {
 
 router.patch('/team/invitations/:id', async (req, res, next) => {
   try {
-    if (!USER_ROLES.includes(req.body?.role)) return fail(res, 400, 'Choose a supported role label.');
+    const role = normalizeUserRole(req.body?.role);
+    if (!role || !USER_ROLES.includes(role)) return fail(res, 400, 'Choose a supported role label.');
     if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Invitation not found.');
     await connectDatabase();
     const invitation = await WorkspaceInvitation.findOneAndUpdate(
       { _id: req.params.id, workspaceId: req.user.workspaceId, status: 'pending' },
-      { $set: { role: req.body.role } },
+      { $set: { role } },
       { new: true, runValidators: true },
     );
     if (!invitation) return fail(res, 404, 'Invitation not found.');
@@ -318,12 +319,13 @@ router.patch('/team/invitations/:id', async (req, res, next) => {
 
 router.patch('/team/:id', async (req, res, next) => {
   try {
-    if (!USER_ROLES.includes(req.body?.role)) return fail(res, 400, 'Choose a supported role label.');
+    const role = normalizeUserRole(req.body?.role);
+    if (!role || !USER_ROLES.includes(role)) return fail(res, 400, 'Choose a supported role label.');
     if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Team member not found.');
     await connectDatabase();
     const user = await User.findOneAndUpdate(
       { _id: req.params.id, workspaceId: req.user.workspaceId, isActive: true },
-      { $set: { role: req.body.role } },
+      { $set: { role } },
       { new: true, runValidators: true },
     ).select('_id name email role team lastLoginAt').lean();
     if (!user) return fail(res, 404, 'Team member not found.');
@@ -403,7 +405,7 @@ router.get('/profile', async (req, res, next) => {
     const user = await User.findOne({ _id: req.user.id, workspaceId: req.user.workspaceId }).select('_id name email role title timezone team').lean();
     if (!user) return fail(res, 404, 'Profile not found.');
     return res.json({ data: {
-      id: String(user._id), name: user.name, email: user.email, role: user.role,
+      id: String(user._id), name: user.name, email: user.email, role: normalizeUserRole(user.role) || 'viewer',
       title: user.title || '', timezone: user.timezone || 'America/New_York', team: user.team || '',
     } });
   } catch (error) {
@@ -441,7 +443,7 @@ router.patch('/profile', async (req, res, next) => {
     ).select('_id name email role title timezone team').lean();
     if (!user) return fail(res, 404, 'Profile not found.');
     return res.json({ data: {
-      id: String(user._id), name: user.name, email: user.email, role: user.role,
+      id: String(user._id), name: user.name, email: user.email, role: normalizeUserRole(user.role) || 'viewer',
       title: user.title || '', timezone: user.timezone || 'America/New_York', team: user.team || '',
     } });
   } catch (error) {

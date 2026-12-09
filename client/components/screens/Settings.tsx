@@ -7,14 +7,14 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Card, PageHeader, Pill, Segmented, SourceIcon, Toggle, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
+import type { AuthRole } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import { useTheme } from '../../lib/theme'
 import type { ThemePref } from '../../lib/theme'
 import { ease, spring } from '../../lib/motion'
 
 type Tab = 'profile' | 'workspace' | 'ai' | 'integrations' | 'notifications' | 'security'
-type Role = 'admin' | 'reviewer' | 'member'
-type Profile = { id: string; name: string; email: string; role: Role; title: string; timezone: string }
+type Profile = { id: string; name: string; email: string; role: AuthRole; title: string; timezone: string }
 type Workspace = { name: string; plan: string | null; region: string | null; created: string | null }
 type Source = { id: string; name: string; status: string }
 type Settings = {

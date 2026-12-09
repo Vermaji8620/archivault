@@ -1,16 +1,17 @@
 'use client'
 
 import { AnimatePresence, motion } from 'framer-motion'
-import { Building2, Check, MailPlus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
+import { Building2, Check, MailPlus, Minus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
-import type { ApiList } from '../../lib/api'
-import { CASE_STUDY } from '../../lib/data'
+import type { ApiList, AuthRole } from '../../lib/api'
+import { CASE_STUDY, PERMISSIONS } from '../../lib/data'
+import type { Role as ReferenceRole } from '../../lib/data'
 import { fadeUp, listVariants } from '../../lib/motion'
 
-type Role = 'admin' | 'reviewer' | 'member'
+type Role = AuthRole
 type Member = { id: string; invitationId?: string; name: string; email: string; role: Role; team: string; status: 'Active' | 'Invited'; last: string | null }
 type CurrentUser = { id: string }
 type WorkspaceInfo = { name: string; plan: string | null; region: string | null; created: string | null }
@@ -19,11 +20,11 @@ type ActivityEvent = { kind: 'search' | 'sync' | 'upload'; who: string; what: st
 
 const ROLES: { value: Role; label: string }[] = [
   { value: 'admin', label: 'Admin' },
-  { value: 'reviewer', label: 'Reviewer' },
-  { value: 'member', label: 'Member' },
+  { value: 'editor', label: 'Editor' },
+  { value: 'viewer', label: 'Viewer' },
 ]
-const ACTIONS = ['Search and ask the AI', 'Open cited source documents', 'Upload and tag documents', 'Manage collections', 'Connect data sources', 'Manage members and roles']
 const ACT_ICON = { search: Search, sync: RefreshCw, upload: Upload }
+const PERMISSION_ROLE: Record<Role, ReferenceRole> = { admin: 'Admin', editor: 'Editor', viewer: 'Viewer' }
 
 function displayName(name: string) {
   return name.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
@@ -48,7 +49,7 @@ export default function Team() {
   const [activity, setActivity] = useState<ActivityEvent[]>([])
   const [inviteOpen, setInviteOpen] = useState(false)
   const [email, setEmail] = useState('')
-  const [role, setRole] = useState<Role>('member')
+  const [role, setRole] = useState<Role>('viewer')
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -183,8 +184,7 @@ export default function Team() {
                 </div>
               } />
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[620px] table-fixed text-sm">
-                  <colgroup><col className="w-[35%]" /><col className="w-[26.5%]" /><col className="w-[20%]" /><col className="w-[14%]" /><col className="w-[4.5%]" /></colgroup>
+                <table className="w-full min-w-[620px] text-sm">
                   <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Member</th><th className="pb-3 font-semibold">Team</th><th className="pb-3 font-semibold">Role</th><th className="pb-3 font-semibold">Last active</th><th className="pb-3" /></tr></thead>
                   <motion.tbody variants={listVariants} initial="initial" animate="enter">
                     <AnimatePresence initial={false}>
@@ -210,7 +210,7 @@ export default function Team() {
               <CardHeader title="Roles and permissions" subtitle="What each role can do in this workspace" />
               <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-sm">
                 <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Permission</th>{ROLES.map((item) => <th key={item.value} className="pb-3 text-center font-semibold">{item.label}</th>)}</tr></thead>
-                <tbody>{ACTIONS.map((action) => <tr key={action} className="border-t border-line-soft"><td className="py-3 pr-4 text-ink-2">{action}</td>{ROLES.map((item) => <td key={item.value} className="py-3 text-center"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand" aria-label="Available"><Check size={14} strokeWidth={2.6} /></span></td>)}</tr>)}</tbody>
+                <tbody>{PERMISSIONS.map((permission) => <tr key={permission.label} className="border-t border-line-soft"><td className="py-3 pr-4 text-ink-2">{permission.label}</td>{ROLES.map((item) => <td key={item.value} className="py-3 text-center">{permission.roles[PERMISSION_ROLE[item.value]] ? <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand" aria-label="Available"><Check size={14} strokeWidth={2.6} /></span> : <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted/60" aria-label="Not available"><Minus size={14} /> </span>}</td>)}</tr>)}</tbody>
               </table></div>
             </Card>
 
@@ -231,7 +231,7 @@ export default function Team() {
         <form onSubmit={invite} className="flex flex-col gap-5">
           <div><label htmlFor="inv-email" className="label mb-1.5 block">Work email</label><input id="inv-email" type="email" required className="input" placeholder="name@firm.com" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus /></div>
           <div><p className="label mb-1.5">Role</p><div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
-            {ROLES.map((option) => <button type="button" key={option.value} role="radio" aria-checked={role === option.value} onClick={() => setRole(option.value)} className={cx('rounded-2xl border p-3 text-left text-sm transition-colors', role === option.value ? 'border-brand bg-brand-50 text-brand-600' : 'border-line hover:border-brand-200')}><span className="block font-semibold">{option.label}</span><span className="mt-0.5 block text-xs text-ink-muted">Descriptive only</span></button>)}
+            {ROLES.map((option) => <button type="button" key={option.value} role="radio" aria-checked={role === option.value} onClick={() => setRole(option.value)} className={cx('rounded-2xl border p-3 text-left text-sm transition-colors', role === option.value ? 'border-brand bg-brand-50 text-brand-600' : 'border-line hover:border-brand-200')}><span className="block font-semibold">{option.label}</span><span className="mt-0.5 block text-xs text-ink-muted">{option.value === 'admin' ? 'Full control' : option.value === 'editor' ? 'Upload & curate' : 'Search & read'}</span></button>)}
           </div></div>
           <p className="text-xs text-ink-muted">All authenticated workspace members can use the available features regardless of this label.</p>
           <div className="flex gap-3"><button type="button" className="btn-secondary flex-1" onClick={() => setInviteOpen(false)}>Cancel</button><motion.button whileTap={{ scale: 0.97 }} type="submit" disabled={saving} className="btn-primary flex-1"><MailPlus size={16} /> {saving ? 'Saving…' : 'Add invite'}</motion.button></div>

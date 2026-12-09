@@ -27,11 +27,13 @@ export function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
   })
 }
 
+export type AuthRole = 'admin' | 'editor' | 'viewer'
+
 export interface AuthUser {
   id: string
   name: string
   email: string
-  role: 'admin' | 'reviewer' | 'member'
+  role: AuthRole
 }
 
 export interface ApiList<T> {

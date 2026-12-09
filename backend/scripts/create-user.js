@@ -2,13 +2,14 @@ import '../src/config/env.js';
 import { connectDatabase, closeDatabase } from '../src/config/database.js';
 import { hashPassword } from '../src/auth/password.js';
 import { Session } from '../src/models/Session.js';
-import { User, USER_ROLES } from '../src/models/User.js';
+import { User, USER_ROLES, normalizeUserRole } from '../src/models/User.js';
 import { Workspace } from '../src/models/Workspace.js';
 
 const email = process.env.BOOTSTRAP_USER_EMAIL?.trim().toLowerCase();
 const name = process.env.BOOTSTRAP_USER_NAME?.trim();
 const password = process.env.BOOTSTRAP_USER_PASSWORD;
-const role = process.env.BOOTSTRAP_USER_ROLE?.trim() || 'reviewer';
+const requestedRole = process.env.BOOTSTRAP_USER_ROLE?.trim() || 'editor';
+const role = normalizeUserRole(requestedRole);
 const workspaceId = process.env.BOOTSTRAP_WORKSPACE_ID?.trim() || 'Hale & Partners';
 const workspaceName = process.env.BOOTSTRAP_WORKSPACE_NAME?.trim() || workspaceId;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -23,7 +24,7 @@ async function createUser() {
   if (!password || password.length < 12 || Buffer.byteLength(password, 'utf8') > 1024) {
     throw new Error('Set BOOTSTRAP_USER_PASSWORD to a password at least 12 characters long.');
   }
-  if (!USER_ROLES.includes(role)) {
+  if (!role || !USER_ROLES.includes(role)) {
     throw new Error(`BOOTSTRAP_USER_ROLE must be one of: ${USER_ROLES.join(', ')}.`);
   }
 
