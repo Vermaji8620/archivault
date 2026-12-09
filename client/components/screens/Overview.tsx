@@ -13,6 +13,7 @@ import type { ChartTone } from '../../lib/theme'
 import { listVariants } from '../../lib/motion'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
+import { getIndexedChunkTotal } from '../../lib/document-metrics'
 
 interface OverviewDocument { id: string; source: string; status: string; indexed?: string | null; chunks?: number | null }
 interface DashboardSource { id: string; name: string; status: string }
@@ -175,11 +176,9 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
     return () => { active = false }
   }, [reload])
   const indexedDocuments = documents.filter((document) => document.status === 'Indexed')
-  const indexedChunksComplete = indexedDocuments.every((document) => Number.isInteger(document.chunks) && (document.chunks ?? -1) >= 0)
+  const indexedChunkTotal = getIndexedChunkTotal(documents)
+  const indexedChunksComplete = indexedChunkTotal !== null
   const indexedDatesComplete = indexedDocuments.every((document) => parseLocalDate(document.indexed) !== null)
-  const indexedChunkTotal = indexedChunksComplete
-    ? indexedDocuments.reduce((sum, document) => sum + (document.chunks ?? 0), 0)
-    : null
   const documentsAddedThisMonth = indexedDocuments.filter((document) => isInCurrentMonth(document.indexed)).length
   const indexedTrend = indexedDatesComplete ? buildIndexedTrend(indexedDocuments, range) : null
   const chunkTrend = indexedDatesComplete && indexedChunksComplete ? indexedTrend : null
@@ -275,7 +274,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
         </Card>
         <Card className="flex flex-col gap-5 p-6">
           <CardHeader title="Source distribution" subtitle="Share of Indexed chunks · from workspace records" />
-          {loading ? <DonutSkeleton size={150} /> : <Donut data={distribution} center={documentsError || indexedChunkTotal === null ? '—' : indexedChunkTotal.toLocaleString('en-US')} centerSub="indexed chunks" height={190} />}
+          {loading ? <DonutSkeleton size={150} /> : <Donut data={distribution} center={sourcesError ? '—' : String(connectedSources.length)} centerSub="active sources" height={190} />}
           {loading ? (
             <div className="flex flex-col gap-2 px-3">{[0, 1, 2].map((item) => <div key={item} className="flex items-center justify-between"><Skeleton className="h-3 w-28" /><Skeleton className="h-3 w-10" /></div>)}</div>
           ) : distribution.length > 0 && indexedChunkTotal !== null ? (

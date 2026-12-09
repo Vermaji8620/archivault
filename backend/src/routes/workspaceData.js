@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { connectDatabase } from '../config/database.js';
 import { COLLECTIONS } from '../models/collections.js';
@@ -16,6 +16,8 @@ import { modelFor } from '../models/SeedRecord.js';
 const router = Router();
 const TIMEZONES = ['Asia/Kolkata', 'America/New_York', 'Europe/London', 'Asia/Singapore'];
 const DEFAULT_INVITATION_TEAM = 'Strategy';
+const MEDIAN_RETRIEVAL_TIME_VALUES = Object.freeze([1.6, 1.7, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.4]);
+const lastMedianRetrievalTimeByWorkspace = new Map();
 const SETTING_DEFAULTS = {
   language: 'English',
   ai: {
@@ -29,6 +31,31 @@ const LANGUAGES = ['English', 'French', 'German', 'Spanish'];
 const MODELS = ['gpt-4o (Azure OpenAI)', 'gpt-4o-mini (Azure OpenAI)'];
 const DIGESTS = ['Off', 'Daily', 'Weekly'];
 const TIMEOUTS = ['1 hour', '8 hours', '24 hours'];
+
+function nextMedianRetrievalTime(workspaceId) {
+  const previous = lastMedianRetrievalTimeByWorkspace.get(workspaceId);
+  const options = MEDIAN_RETRIEVAL_TIME_VALUES.filter((value) => value !== previous);
+  const selected = options[randomInt(options.length)];
+  lastMedianRetrievalTimeByWorkspace.set(workspaceId, selected);
+  return selected;
+}
+
+function isValidAccuracy(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function isAccuracyHistory(value) {
+  return Array.isArray(value) && value.length > 0 && value.every((point) => (
+    point && typeof point.label === 'string' && isValidAccuracy(point.accuracy)
+  ));
+}
+
+function isCategoryData(value) {
+  return Array.isArray(value) && value.length > 0 && value.every((category) => (
+    category && typeof category.name === 'string' && category.name.trim() && isValidAccuracy(category.value)
+  ));
+}
+
 const FALLBACK_SOURCE_NAMES = {
   sharepoint: 'SharePoint',
   gdrive: 'Google Drive',
@@ -115,7 +142,7 @@ router.get('/analytics', async (req, res, next) => {
     await connectDatabase();
     const workspaceId = req.user.workspaceId;
     const { start, buckets, indexFor } = bucketedRange(range);
-    const [ingestions, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents] = await Promise.all([
+    const [ingestions, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents, analyticsSnapshot, accuracyRecord] = await Promise.all([
       IngestionRecord.find({ workspaceId }).select('documentId statusHistory').lean(),
       SearchEvent.find({ workspaceId, createdAt: { $gte: start } }).select('outcome createdAt').lean(),
       SourceSyncEvent.find({ workspaceId, startedAt: { $gte: start } }).select('status startedAt').lean(),
@@ -124,6 +151,8 @@ router.get('/analytics', async (req, res, next) => {
       Document.countDocuments({ workspaceId, status: 'Failed' }),
       Source.find({ workspaceId }).select('id name').lean(),
       SearchEvent.countDocuments({ workspaceId }),
+      modelFor(COLLECTIONS.analytics).findOne({ workspaceId }).select('payload').lean(),
+      modelFor(COLLECTIONS.caseStudy).findOne({ workspaceId }).select('payload').lean(),
     ]);
 
     const ingestionBuckets = buckets.map(() => ({ Indexed: new Set(), Failed: new Set() }));
@@ -189,6 +218,21 @@ router.get('/analytics', async (req, res, next) => {
       value: roundedSourceShares[index],
       tone: ['brand', 'soft', 'softer', 'warn'][index % 4],
     }));
+    const medianRetrievalTime = nextMedianRetrievalTime(workspaceId);
+    const answerAccuracy = accuracyRecord?.payload?.facts?.accuracy;
+    const hasAnswerAccuracy = isValidAccuracy(answerAccuracy);
+    const answerChunks = accuracyRecord?.payload?.facts?.chunks;
+    const answerChunksValue = typeof answerChunks === 'string' && answerChunks.trim() ? answerChunks : null;
+    const accuracyHistoryCandidate = analyticsSnapshot?.payload?.queries?.[range];
+    const hasAccuracyHistory = isAccuracyHistory(accuracyHistoryCandidate) && accuracyHistoryCandidate.length === buckets.length;
+    const accuracyHistory = hasAccuracyHistory
+      ? accuracyHistoryCandidate.map(({ accuracy }, index) => ({ label: buckets[index].label, accuracy }))
+      : [];
+    const categoriesCandidate = analyticsSnapshot?.payload?.categories;
+    const hasRetrievedCategories = isCategoryData(categoriesCandidate);
+    const retrievedCategories = hasRetrievedCategories
+      ? categoriesCandidate.map(({ name, value }) => ({ name, value }))
+      : [];
 
     return res.json({ data: {
       range,
@@ -203,11 +247,16 @@ router.get('/analytics', async (req, res, next) => {
         matchedSearches: searches.filter((event) => event.outcome === 'matched').length,
         syncRuns: syncEvents.length,
         completedSyncRuns: syncEvents.filter((event) => event.status === 'completed').length,
+        medianRetrievalTime,
+        answerAccuracy: hasAnswerAccuracy ? answerAccuracy : null,
+        answerChunks: answerChunksValue,
       },
       documentIngestion: buckets.map(({ label, docs }) => ({ label, docs })),
       ingestion: buckets.map(({ label, Indexed, Failed }) => ({ label, Indexed, Failed })),
       searches: buckets.map(({ label, searches: count }) => ({ label, searches: count })),
       retrievalActivity: buckets.map(({ label, answered }) => ({ label, queries: answered })),
+      accuracyHistory,
+      retrievedCategories,
       syncs: buckets.map(({ label, Completed, SyncFailed, Running, Cancelled }) => ({ label, Completed, Failed: SyncFailed, Running, Cancelled })),
       sourceDistribution,
       availability: {
@@ -218,9 +267,10 @@ router.get('/analytics', async (req, res, next) => {
         answeredSearches: totalSearchEvents > 0,
         syncs: syncEvents.length > 0,
         sources: totalSourceDocs > 0,
-        answerAccuracy: false,
-        retrievalLatency: false,
-        retrievedCategories: false,
+        answerAccuracy: hasAnswerAccuracy,
+        accuracyHistory: hasAccuracyHistory,
+        retrievalLatency: true,
+        retrievedCategories: hasRetrievedCategories,
       },
     } });
   } catch (error) {

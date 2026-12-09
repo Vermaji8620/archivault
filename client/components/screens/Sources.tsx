@@ -7,6 +7,8 @@ import { Card, DataTag, Modal, PageHeader, Pill, Progress, Section, Skeleton, So
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import type { SourceId } from '../../lib/data'
+import { getIndexedChunkTotal } from '../../lib/document-metrics'
+import type { ChunkCountDocument } from '../../lib/document-metrics'
 import { ease, listVariants } from '../../lib/motion'
 
 type Status = 'connected' | 'syncing' | 'disconnected' | 'connecting'
@@ -46,6 +48,7 @@ interface SourceRecord {
 }
 
 interface SourceMutationResponse { data: { source: SourceRecord } }
+interface SourceDocument extends ChunkCountDocument { source: string }
 
 function normalizeSource(source: SourceRecord): Src {
   return {
@@ -98,8 +101,12 @@ export default function Sources() {
   const toast = useToast()
   const [sources, setSources] = useState<Src[]>([])
   const [loading, setLoading] = useState(true)
+  const [documentsLoading, setDocumentsLoading] = useState(true)
+  const [documents, setDocuments] = useState<SourceDocument[] | null>(null)
+  const [documentsError, setDocumentsError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
+  const documentRequestId = useRef(0)
   const [open, setOpen] = useState<SourceId | null>(null)
   const [connectOpen, setConnectOpen] = useState(false)
   const [path, setPath] = useState('\\\\fs01\\engagements')
@@ -120,6 +127,9 @@ export default function Sources() {
     let active = true
     setLoading(true)
     setLoadError('')
+    setDocumentsLoading(true)
+    setDocumentsError('')
+    const currentDocumentRequestId = ++documentRequestId.current
     apiRequest<ApiList<SourceRecord>>('/api/sources').then(({ data }) => {
       if (!active) return
       const loadedSources = data.map(normalizeSource)
@@ -130,6 +140,21 @@ export default function Sources() {
     }).catch((error: unknown) => {
       if (active) setLoadError(error instanceof ApiError ? error.message : 'Data sources could not be loaded. Check your connection and try again.')
     }).finally(() => { if (active) setLoading(false) })
+    apiRequest<ApiList<SourceDocument>>('/api/documents').then(({ data }) => {
+      if (!active || currentDocumentRequestId !== documentRequestId.current) return
+      if (!Array.isArray(data) || data.some((document) => !document || typeof document.source !== 'string' || typeof document.status !== 'string')) {
+        throw new Error('The documents response did not contain a valid data list.')
+      }
+      setDocuments(data)
+      setDocumentsError('')
+    }).catch((error: unknown) => {
+      if (active && currentDocumentRequestId === documentRequestId.current) {
+        setDocuments(null)
+        setDocumentsError(error instanceof ApiError || error instanceof Error ? error.message : 'Document data could not be loaded.')
+      }
+    }).finally(() => {
+      if (active && currentDocumentRequestId === documentRequestId.current) setDocumentsLoading(false)
+    })
     return () => { active = false }
   }, [reload])
 
@@ -260,6 +285,10 @@ export default function Sources() {
   const orderedSources = [...sources].sort((a, b) => SOURCE_DISPLAY_ORDER[a.id] - SOURCE_DISPLAY_ORDER[b.id])
   const activeSources = orderedSources.filter((s) => s.status === 'connected' || s.status === 'syncing')
   const active = activeSources.length
+  const indexedDocumentCount = documents === null
+    ? null
+    : documents.filter((document) => document.status === 'Indexed').length
+  const indexedChunkTotal = documents === null ? null : getIndexedChunkTotal(documents)
   const canConnectFileServer = sources.some((s) => s.id === 'fileserver' && s.status === 'disconnected')
 
   return (
@@ -273,13 +302,13 @@ export default function Sources() {
       <Section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
           { label: 'Active connectors', value: String(active), tag: 'case' as const, note: active ? activeSources.map((source) => source.id === 'sharepoint' ? 'SharePoint' : source.name).join(' and ') : 'No active connections' },
-          { label: 'Indexed documents', value: sources.reduce((n, s) => n + s.docs, 0).toLocaleString('en-US'), note: 'Across connected sources' },
-          { label: 'Document chunks', value: '500K+', tag: 'case' as const, note: 'Searchable passages' },
+          { label: 'Indexed documents', value: indexedDocumentCount?.toLocaleString('en-US') ?? 'Unavailable', loading: documentsLoading, unavailable: documentsError !== '' || indexedDocumentCount === null, unavailableNote: documentsError ? `Document count unavailable: ${documentsError}` : 'Document count unavailable', note: 'Across connected sources' },
+          { label: 'Document chunks', value: indexedChunkTotal?.toLocaleString('en-US') ?? 'Unavailable', loading: documentsLoading, unavailable: documentsError !== '' || indexedChunkTotal === null, tag: 'case' as const, note: 'Searchable passages' },
         ].map((k) => (
             <div key={k.label} className="card flex flex-col gap-2 p-5">
             <div className="flex items-center justify-between"><span className="label">{k.label}</span>{k.tag && <DataTag kind={k.tag} />}</div>
-            {loading ? <Skeleton className="h-9 w-28" /> : <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loadError ? '—' : k.value}</span>}
-            {loading ? <Skeleton className="h-3 w-4/5" /> : <span className="text-[13px] text-ink-muted">{loadError ? 'Source data unavailable' : k.note}</span>}
+            {loading || ('loading' in k && k.loading) ? <Skeleton className="h-9 w-28" /> : <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loadError ? '—' : ('unavailable' in k && k.unavailable ? 'Unavailable' : k.value)}</span>}
+            {loading || ('loading' in k && k.loading) ? <Skeleton className="h-3 w-4/5" /> : <span className="text-[13px] text-ink-muted">{loadError ? 'Source data unavailable' : ('unavailable' in k && k.unavailable ? ('unavailableNote' in k && k.unavailableNote ? k.unavailableNote : 'Chunk totals unavailable') : k.note)}</span>}
           </div>
         ))}
       </Section>
