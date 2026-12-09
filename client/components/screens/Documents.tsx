@@ -319,11 +319,11 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
             ) : collections.length === 0 ? (
               <p className="px-3 py-2 text-xs text-ink-muted">No collections yet.</p>
             ) : collections.map((collection) => (
-              <div key={collection.key ?? collection.name} className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 lg:w-full">
+              <button key={collection.key ?? collection.name} type="button" onClick={() => toast(`Collections open in the full product; “${collection.name}”`)} className="flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 text-left transition-colors hover:bg-canvas lg:w-full">
                 <span className="h-2.5 w-2.5 flex-none rounded-[4px] bg-brand-200" />
-                <span className="flex-1 whitespace-nowrap">{collection.name}</span>
+                <span className="flex-1 whitespace-nowrap text-left">{collection.name}</span>
                 <span className="text-xs text-ink-muted">{Number.isFinite(collection.count) ? collection.count : '—'}</span>
-              </div>
+              </button>
             ))}
           </div>
         </Card>
