@@ -279,7 +279,7 @@ export default function Sources() {
         <div role="status"><Card hover={false} className="p-8 text-center text-sm text-ink-muted">Loading data sources…</Card></div>
       ) : sources.length === 0 ? (
         <Card hover={false} className="p-8 text-center"><p className="font-semibold">No data sources found</p><p className="mt-2 text-sm text-ink-muted">Connectors will appear here when they are added to the workspace.</p></Card>
-      ) : <motion.div variants={listVariants} className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 xl:grid-cols-3">
+      ) : <motion.div variants={listVariants} className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {orderedSources.map((s) => {
           const live = s.status === 'connected' || s.status === 'syncing'
           const expanded = open === s.id
@@ -301,7 +301,7 @@ export default function Sources() {
 
               <dl className="grid grid-cols-2 gap-4 rounded-2xl border border-line-soft bg-canvas/70 p-4">
                 <div><dt className="text-xs text-ink-muted">Last synchronization</dt><dd className="mt-1 text-sm font-semibold">{s.last}</dd></div>
-                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{s.docs.toLocaleString('en-US')}</dd></div>
+                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{s.docs ? s.docs.toLocaleString('en-US') : '—'}</dd></div>
                 <div className="col-span-2">
                   <dt className="flex justify-between text-xs text-ink-muted"><span>Sync progress</span><span className="tabular-nums">{live ? Math.round(s.progress) + '%' : '—'}</span></dt>
                   <dd className="mt-2"><Progress value={live ? s.progress : 0} tone={s.status === 'connected' ? 'ok' : 'brand'} /></dd>

@@ -353,15 +353,15 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
               <EmptyState icon={<Search size={22} />} title="No documents match" body="Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead." action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
             ) : view === 'list' ? (
               <div className="overflow-x-auto rounded-2xl border border-line-soft">
-                <table className="w-full min-w-[860px] border-collapse text-sm">
+                <table className="w-full min-w-[50rem] table-fixed border-collapse text-sm">
                   <thead>
                     <tr className="bg-canvas/70 text-left text-xs text-ink-muted">
                       <SortHead k="name">Document Name</SortHead>
-                      <SortHead k="type">File Type</SortHead>
-                      <SortHead k="source">Data Source</SortHead>
-                      <SortHead k="indexed">Date Indexed</SortHead>
-                      <SortHead k="status">Processing Status</SortHead>
-                      <th className="px-4 py-3 text-right font-semibold">Actions</th>
+                      <SortHead k="type" className="w-[6.25rem]">File Type</SortHead>
+                      <SortHead k="source" className="w-[8.5rem]">Data Source</SortHead>
+                      <SortHead k="indexed" className="w-[7.75rem]">Date Indexed</SortHead>
+                      <SortHead k="status" className="w-[9.5rem]">Processing Status</SortHead>
+                      <th className="w-[9.5rem] px-4 py-3 text-right font-semibold">Actions</th>
                     </tr>
                   </thead>
                   <motion.tbody variants={listVariants} initial="initial" animate="enter">
@@ -369,25 +369,32 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
                       {rows.map((d) => (
                         <motion.tr key={d.id} layout="position" variants={fadeUp} initial="initial" animate="enter" exit={{ opacity: 0, transition: { duration: 0.15 } }} className="group border-t border-line-soft transition-colors hover:bg-canvas/60">
                           <td className="px-4 py-3">
-                            <button onClick={() => setPreview(d)} className="flex items-center gap-3 text-left">
+                            <button onClick={() => setPreview(d)} className="flex w-full items-center gap-3 text-left">
                               <FileBadge type={d.type} />
-                              <span>
+                              <span className="min-w-0 break-words">
                                 <span className="block font-medium text-ink group-hover:text-brand-600">{d.name}</span>
                                 <span className="text-xs text-ink-muted">{d.folder} · {d.size}</span>
                               </span>
                             </button>
                           </td>
                           <td className="px-4 py-3 text-ink-2">{d.type}</td>
-                          <td className="px-4 py-3"><span className="flex items-center gap-2 text-ink-2"><SourceIcon id={d.source} size={26} /> {sourceLabel(d.source, sourcesById)}</span></td>
+                          <td className="px-4 py-3">
+                            <span className="flex items-center gap-2 text-ink-2">
+                              <SourceIcon id={d.source} size={26} />
+                              <span className="min-w-0 break-words">{sourceLabel(d.source, sourcesById)}</span>
+                            </span>
+                          </td>
                           <td className="whitespace-nowrap px-4 py-3 text-ink-2">{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</td>
                           <td className="px-4 py-3"><StatusBadge status={d.status} /></td>
-                          <td className="whitespace-nowrap px-4 py-3 text-right">
-                            <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
-                            <Link className="icon-btn" href="/search" aria-label={`Ask about ${d.name}`}><Sparkles size={16} /></Link>
-                            {d.status === 'Failed' && d.hasStoredFile && <button className="icon-btn" disabled={retryBusyIds.has(d.id)} onClick={() => void retryDocument(d)} aria-label={`Retry ${d.name}`} title="Retry upload"><RefreshCw size={16} /></button>}
-                            <button className="icon-btn" disabled={archiveBusyIds.has(d.id)} onClick={() => void toggleArchive(d)} aria-label={d.tags.includes('archived') ? `Restore ${d.name}` : `Archive ${d.name}`}>
-                              {d.tags.includes('archived') ? <ArchiveRestore size={16} /> : <Archive size={16} />}
-                            </button>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap justify-end">
+                              <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
+                              <Link className="icon-btn" href="/search" aria-label={`Ask about ${d.name}`}><Sparkles size={16} /></Link>
+                              {d.status === 'Failed' && d.hasStoredFile && <button className="icon-btn" disabled={retryBusyIds.has(d.id)} onClick={() => void retryDocument(d)} aria-label={`Retry ${d.name}`} title="Retry upload"><RefreshCw size={16} /></button>}
+                              <button className="icon-btn" disabled={archiveBusyIds.has(d.id)} onClick={() => void toggleArchive(d)} aria-label={d.tags.includes('archived') ? `Restore ${d.name}` : `Archive ${d.name}`}>
+                                {d.tags.includes('archived') ? <ArchiveRestore size={16} /> : <Archive size={16} />}
+                              </button>
+                            </div>
                           </td>
                         </motion.tr>
                       ))}
