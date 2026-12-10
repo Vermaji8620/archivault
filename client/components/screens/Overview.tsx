@@ -322,7 +322,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
               : <AreaTrend key={'c' + range} data={chunkTrend} dataKey="chunks" name="Chunks" height={200} />}
         </Card>
         <Card className="flex flex-col gap-4 p-6">
-          <CardHeader title="AI query activity" subtitle={<span className="flex items-center gap-2">Questions asked · {range} <DataTag kind="sample" /></span>} />
+          <CardHeader title="AI query activity" subtitle={<span className="flex items-center gap-2">Questions asked · {range} </span>} />
           {queryActivityLoading
             ? <ChartSkeleton kind="area" height={200} />
             : queryActivityAvailable
