@@ -11,19 +11,14 @@ import { ANSWERS, SOURCE_LABEL, USER } from '../../lib/data'
 import type { Range, SourceId } from '../../lib/data'
 import type { ChartTone } from '../../lib/theme'
 import { listVariants } from '../../lib/motion'
-import { ApiError, apiRequest } from '../../lib/api'
-import type { ApiList } from '../../lib/api'
+import { ApiError } from '../../lib/api'
 import { getIndexedChunkTotal } from '../../lib/document-metrics'
+import { loadOverviewData } from '../../lib/overview-prefetch'
 
 interface OverviewDocument { id: string; source: string; status: string; indexed?: string | null; chunks?: number | null }
 interface DashboardSource { id: string; name: string; status: string }
 interface CaseStudy { facts?: { accuracy?: number } }
 interface QueryActivityPoint extends Record<string, string | number> { label: string; queries: number }
-interface AnalyticsQueryActivityResponse {
-  data: {
-    queryActivityByRange: Record<Range, QueryActivityPoint[]>
-  }
-}
 const SOURCE_TONES: Record<string, ChartTone> = { sharepoint: 'brand', gdrive: 'soft', fileserver: 'softer' }
 const SOURCE_DISPLAY_ORDER: Record<string, number> = { sharepoint: 0, gdrive: 1, fileserver: 2 }
 
@@ -136,12 +131,9 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
   useEffect(() => {
     let active = true
     setLoading(true)
+    setQueryActivityLoading(true)
     setLoadError('')
-    Promise.allSettled([
-      apiRequest<ApiList<OverviewDocument>>('/api/documents'),
-      apiRequest<ApiList<DashboardSource>>('/api/sources'),
-      apiRequest<ApiList<CaseStudy>>('/api/case-study'),
-    ]).then(([documentResult, sourceResult, caseStudyResult]) => {
+    loadOverviewData().then(([documentResult, sourceResult, caseStudyResult, queryActivityResult]) => {
       if (!active) return
       const errors: string[] = []
       if (documentResult.status === 'fulfilled') {
@@ -179,20 +171,18 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
         setCaseStudyError(message)
         errors.push(message)
       }
+      if (queryActivityResult.status === 'fulfilled') {
+        setQueryActivityByRange(queryActivityResult.value.data.queryActivityByRange)
+      } else {
+        setQueryActivityByRange({ '7D': [], '30D': [], '90D': [] })
+      }
       setLoadError(errors.join(' '))
-    }).finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [reload])
-  useEffect(() => {
-    let active = true
-    setQueryActivityLoading(true)
-    apiRequest<AnalyticsQueryActivityResponse>('/api/analytics/query-activity').then((result) => {
-      if (!active) return
-      setQueryActivityByRange(result.data.queryActivityByRange)
-    }).catch(() => {
-      if (!active) return
-      setQueryActivityByRange({ '7D': [], '30D': [], '90D': [] })
-    }).finally(() => { if (active) setQueryActivityLoading(false) })
+    }).finally(() => {
+      if (active) {
+        setLoading(false)
+        setQueryActivityLoading(false)
+      }
+    })
     return () => { active = false }
   }, [reload])
   const indexedDocuments = documents.filter((document) => document.status === 'Indexed')

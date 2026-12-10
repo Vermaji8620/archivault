@@ -95,12 +95,15 @@ export default function Login({ onSignIn }: { onSignIn: (credentials: LoginCrede
   const [authError, setAuthError] = useState('')
 
   const finish = async () => {
+    const loadingStartedAt = Date.now()
     setBusy('password')
     setAuthError('')
     try {
       await onSignIn({ email: email.trim(), password, remember })
       setDone(true)
     } catch (error) {
+      const remainingLoadingTime = 2000 - (Date.now() - loadingStartedAt)
+      if (remainingLoadingTime > 0) await new Promise((resolve) => window.setTimeout(resolve, remainingLoadingTime))
       setAuthError(error instanceof Error ? error.message : 'Sign-in failed. Please try again.')
       setBusy(null)
     }
@@ -133,8 +136,8 @@ export default function Login({ onSignIn }: { onSignIn: (credentials: LoginCrede
           <PreviewCard />
         </div>
         <div className="relative flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-ink-3">
-          <span className="flex items-center gap-2"><strong className="text-ink">500K+</strong> document chunks indexed <DataTag kind="case" /></span>
-          <span className="flex items-center gap-2"><strong className="text-ink">{CASE_STUDY.accuracy}%</strong> query accuracy <DataTag kind="case" /></span>
+          <span className="flex items-center gap-2"><strong className="text-ink"></strong><DataTag kind="case" /></span>
+          <span className="flex items-center gap-2"><strong className="text-ink"></strong><DataTag kind="case" /></span>
         </div>
       </aside>
 
