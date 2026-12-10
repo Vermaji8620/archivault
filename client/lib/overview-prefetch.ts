@@ -18,6 +18,15 @@ type OverviewRequests = [
   PromiseSettledResult<AnalyticsQueryActivityResponse>,
 ]
 
+interface OverviewResponse {
+  data: {
+    documents: OverviewDocument[]
+    sources: DashboardSource[]
+    caseStudy: CaseStudy[]
+    queryActivityByRange: Record<'7D' | '30D' | '90D', QueryActivityPoint[]>
+  }
+}
+
 const requestOverviewData = [
   () => apiRequest<ApiList<OverviewDocument>>('/api/documents'),
   () => apiRequest<ApiList<DashboardSource>>('/api/sources'),
@@ -29,7 +38,14 @@ let pendingOverviewData: Promise<OverviewRequests> | null = null
 let overviewLoad: Promise<OverviewRequests> | null = null
 
 function fetchOverviewData() {
-  return Promise.allSettled(requestOverviewData.map((request) => request())) as Promise<OverviewRequests>
+  return apiRequest<OverviewResponse>('/api/overview').then(({ data }) => ([
+    { status: 'fulfilled', value: { data: data.documents, count: data.documents.length } },
+    { status: 'fulfilled', value: { data: data.sources, count: data.sources.length } },
+    { status: 'fulfilled', value: { data: data.caseStudy, count: data.caseStudy.length } },
+    { status: 'fulfilled', value: { data: { queryActivityByRange: data.queryActivityByRange } } },
+  ] as OverviewRequests)).catch(() => (
+    Promise.allSettled(requestOverviewData.map((request) => request())) as Promise<OverviewRequests>
+  ))
 }
 
 export function prefetchOverviewData() {

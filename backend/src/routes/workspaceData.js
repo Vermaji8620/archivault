@@ -142,6 +142,46 @@ function bucketedRange(range) {
   return { start, end, buckets, indexFor };
 }
 
+router.get('/overview', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const [documents, sources, caseStudyRecord, analyticsSnapshot] = await Promise.all([
+      Document.find({ workspaceId })
+        .select('id source status indexed chunks -_id')
+        .sort({ key: 1 })
+        .lean(),
+      Source.find({ workspaceId })
+        .select('id name status -_id')
+        .sort({ key: 1 })
+        .lean(),
+      modelFor(COLLECTIONS.caseStudy)
+        .findOne({ workspaceId })
+        .select('payload.facts.accuracy')
+        .sort({ key: 1 })
+        .lean(),
+      modelFor(COLLECTIONS.analytics)
+        .findOne({ workspaceId })
+        .select('payload')
+        .lean(),
+    ]);
+    const savedRanges = analyticsSnapshot?.payload?.queries || {};
+    const queryActivityByRange = Object.fromEntries(['7D', '30D', '90D'].map((range) => {
+      const candidate = savedRanges[range];
+      return [range, isQueryActivity(candidate) ? candidate.map(({ label, queries }) => ({ label, queries })) : []];
+    }));
+
+    return res.json({ data: {
+      documents,
+      sources,
+      caseStudy: caseStudyRecord?.payload ? [caseStudyRecord.payload] : [],
+      queryActivityByRange,
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/analytics/query-activity', async (req, res, next) => {
   try {
     await connectDatabase();

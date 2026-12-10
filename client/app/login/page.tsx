@@ -17,11 +17,11 @@ export default function LoginPage() {
   const signIn = async (credentials: LoginCredentials) => {
     const loadingStartedAt = Date.now()
     await apiRequest('/api/auth/login', { method: 'POST', body: JSON.stringify(credentials) })
-    const overviewData = prefetchOverviewData()
+    prefetchOverviewData()
     const minimumLoading = new Promise<void>((resolve) => {
       window.setTimeout(resolve, Math.max(0, 2000 - (Date.now() - loadingStartedAt)))
     })
-    await Promise.all([overviewData, minimumLoading])
+    await minimumLoading
     router.replace('/overview')
     router.refresh()
   }
