@@ -142,6 +142,25 @@ function bucketedRange(range) {
   return { start, end, buckets, indexFor };
 }
 
+router.get('/analytics/query-activity', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const analyticsSnapshot = await modelFor(COLLECTIONS.analytics)
+      .findOne({ workspaceId: req.user.workspaceId })
+      .select('payload')
+      .lean();
+    const savedRanges = analyticsSnapshot?.payload?.queries || {};
+    const queryActivityByRange = Object.fromEntries(['7D', '30D', '90D'].map((range) => {
+      const candidate = savedRanges[range];
+      return [range, isQueryActivity(candidate) ? candidate.map(({ label, queries }) => ({ label, queries })) : []];
+    }));
+
+    return res.json({ data: { queryActivityByRange } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/analytics', async (req, res, next) => {
   try {
     const range = typeof req.query.range === 'string' ? req.query.range : '30D';
