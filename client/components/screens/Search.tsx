@@ -469,7 +469,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                         </motion.mark>
                       </p>
                     </div>
-                    <Link href={'/documents?documentId=' + encodeURIComponent(selected.documentId)} className="btn-primary w-full">Open in Documents <ArrowUpRight size={16} /></Link>
+                    <Link href="/documents" className="btn-primary w-full">Open in Documents <ArrowUpRight size={16} /></Link>
                   </div>
                 </motion.aside>
               ) : loading ? (

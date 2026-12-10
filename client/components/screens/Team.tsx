@@ -6,17 +6,25 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, Skeleton, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
-import type { ApiList, AuthRole } from '../../lib/api'
+import type { AuthRole } from '../../lib/api'
 import { CASE_STUDY, PERMISSIONS } from '../../lib/data'
 import type { Role as ReferenceRole } from '../../lib/data'
 import { fadeUp, listVariants } from '../../lib/motion'
 
 type Role = AuthRole
 type Member = { id: string; invitationId?: string; name: string; email: string; role: Role; team: string; status: 'Active' | 'Invited'; last: string | null }
-type CurrentUser = { id: string }
 type WorkspaceInfo = { name: string; plan: string | null; region: string | null; created: string | null }
 type SourceInfo = { id: string; name: string; status: string }
 type ActivityEvent = { kind: 'search' | 'sync' | 'upload'; who: string; what: string; createdAt: string }
+type TeamPageResponse = {
+  data: {
+    members: Member[]
+    currentUserId: string
+    workspace: WorkspaceInfo
+    sources: SourceInfo[]
+    activity: ActivityEvent[]
+  }
+}
 
 const ROLES: { value: Role; label: string }[] = [
   { value: 'admin', label: 'Admin' },
@@ -81,18 +89,12 @@ export default function Team() {
     setLoading(true)
     setError('')
     try {
-      const [teamResponse, workspaceResponse, activityResponse, sourceResponse, currentUserResponse] = await Promise.all([
-        apiRequest<ApiList<Member>>('/api/team'),
-        apiRequest<{ data: WorkspaceInfo }>('/api/workspace'),
-        apiRequest<ApiList<ActivityEvent>>('/api/activity'),
-        apiRequest<ApiList<SourceInfo>>('/api/sources'),
-        apiRequest<{ user: CurrentUser }>('/api/auth/me'),
-      ])
-      setMembers(teamResponse.data)
-      setCurrentUserId(currentUserResponse.user.id)
-      setWorkspace(workspaceResponse.data)
-      setActivity(activityResponse.data)
-      setSources(sourceResponse.data)
+      const response = await apiRequest<TeamPageResponse>('/api/team-page')
+      setMembers(response.data.members)
+      setCurrentUserId(response.data.currentUserId)
+      setWorkspace(response.data.workspace)
+      setActivity(response.data.activity)
+      setSources(response.data.sources)
     } catch (loadError) {
       setError(loadError instanceof ApiError ? loadError.message : 'Workspace information could not be loaded.')
     } finally {

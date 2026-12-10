@@ -139,8 +139,107 @@ function bucketedRange(range) {
     };
   });
   const indexFor = (date) => Math.max(0, Math.min(count - 1, Math.floor((date.getTime() - start.getTime()) / width)));
-  return { start, end, buckets, indexFor };
+  return { start, end, width, buckets, indexFor };
 }
+
+router.get('/overview', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const [documents, sources, caseStudyRecord, analyticsSnapshot] = await Promise.all([
+      Document.find({ workspaceId })
+        .select('id source status indexed chunks -_id')
+        .sort({ key: 1 })
+        .lean(),
+      Source.find({ workspaceId })
+        .select('id name status -_id')
+        .sort({ key: 1 })
+        .lean(),
+      modelFor(COLLECTIONS.caseStudy)
+        .findOne({ workspaceId })
+        .select('payload.facts.accuracy')
+        .sort({ key: 1 })
+        .lean(),
+      modelFor(COLLECTIONS.analytics)
+        .findOne({ workspaceId })
+        .select('payload')
+        .lean(),
+    ]);
+    const savedRanges = analyticsSnapshot?.payload?.queries || {};
+    const queryActivityByRange = Object.fromEntries(['7D', '30D', '90D'].map((range) => {
+      const candidate = savedRanges[range];
+      return [range, isQueryActivity(candidate) ? candidate.map(({ label, queries }) => ({ label, queries })) : []];
+    }));
+
+    return res.json({ data: {
+      documents,
+      sources,
+      caseStudy: caseStudyRecord?.payload ? [caseStudyRecord.payload] : [],
+      queryActivityByRange,
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/source-overview', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const [sourceResult, metricsResult] = await Promise.allSettled([
+      Source.find({ workspaceId })
+        .select('id name api description status isDemo lastSync syncProgress schedule locations path authType -_id')
+        .sort({ key: 1 })
+        .lean(),
+      Document.aggregate([
+        { $match: { workspaceId, status: 'Indexed' } },
+        {
+          $group: {
+            _id: '$source',
+            indexedDocuments: { $sum: 1 },
+            indexedChunks: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $isNumber: '$chunks' }, { $gte: ['$chunks', 0] }, { $eq: [{ $mod: ['$chunks', 1] }, 0] }] },
+                  '$chunks',
+                  0,
+                ],
+              },
+            },
+            incompleteChunkCounts: {
+              $sum: {
+                $cond: [
+                  { $not: [{ $and: [{ $isNumber: '$chunks' }, { $gte: ['$chunks', 0] }, { $eq: [{ $mod: ['$chunks', 1] }, 0] }] }] },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+    if (sourceResult.status === 'rejected') throw sourceResult.reason;
+    const sources = sourceResult.value;
+    const documentMetrics = metricsResult.status === 'fulfilled' ? metricsResult.value : null;
+    const indexedDocumentsBySource = documentMetrics
+      ? Object.fromEntries(documentMetrics.map(({ _id, indexedDocuments }) => [_id, indexedDocuments]))
+      : null;
+    const indexedChunksAreComplete = documentMetrics?.every(({ incompleteChunkCounts }) => incompleteChunkCounts === 0) ?? false;
+
+    return res.json({ data: {
+      sources,
+      indexedDocuments: documentMetrics?.reduce((total, metric) => total + metric.indexedDocuments, 0) ?? null,
+      indexedChunks: documentMetrics && indexedChunksAreComplete
+        ? documentMetrics.reduce((total, metric) => total + metric.indexedChunks, 0)
+        : null,
+      indexedDocumentsBySource,
+      documentMetricsAvailable: documentMetrics !== null,
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.get('/analytics/query-activity', async (req, res, next) => {
   try {
@@ -167,9 +266,42 @@ router.get('/analytics', async (req, res, next) => {
     if (!['7D', '30D', '90D'].includes(range)) return fail(res, 400, 'Choose a supported analytics time range.');
     await connectDatabase();
     const workspaceId = req.user.workspaceId;
-    const { start, buckets, indexFor } = bucketedRange(range);
-    const [ingestions, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents, analyticsSnapshot, accuracyRecord] = await Promise.all([
-      IngestionRecord.find({ workspaceId }).select('documentId statusHistory').lean(),
+    const { start, width, buckets, indexFor } = bucketedRange(range);
+    const bucketIndex = (dateExpression) => ({
+      $max: [0, { $min: [buckets.length - 1, { $floor: { $divide: [{ $subtract: [dateExpression, start] }, width] } }] }],
+    });
+    const [ingestionAnalytics, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents, analyticsSnapshot, accuracyRecord] = await Promise.all([
+      IngestionRecord.aggregate([
+        { $match: { workspaceId } },
+        {
+          $facet: {
+            ingestedDocuments: [
+              { $project: { ingestedAt: { $arrayElemAt: ['$statusHistory.changedAt', 0] } } },
+              { $match: { ingestedAt: { $type: 'date', $gte: start } } },
+              { $addFields: { bucket: bucketIndex('$ingestedAt') } },
+              { $group: { _id: '$bucket', count: { $sum: 1 } } },
+            ],
+            statusChanges: [
+              { $project: { documentId: 1, statusHistory: 1 } },
+              { $unwind: '$statusHistory' },
+              { $match: { 'statusHistory.changedAt': { $gte: start }, 'statusHistory.status': { $in: ['Indexed', 'Failed'] } } },
+              { $addFields: { bucket: bucketIndex('$statusHistory.changedAt') } },
+              { $group: { _id: { bucket: '$bucket', status: '$statusHistory.status', documentId: '$documentId' } } },
+              { $group: { _id: { bucket: '$_id.bucket', status: '$_id.status' }, count: { $sum: 1 } } },
+            ],
+            hasIngestionTimestamps: [
+              { $match: { 'statusHistory.changedAt': { $type: 'date' } } },
+              { $limit: 1 },
+              { $count: 'count' },
+            ],
+            hasDocumentIngestionTimestamps: [
+              { $match: { 'statusHistory.0.changedAt': { $type: 'date' } } },
+              { $limit: 1 },
+              { $count: 'count' },
+            ],
+          },
+        },
+      ]),
       SearchEvent.find({ workspaceId, createdAt: { $gte: start } }).select('outcome createdAt').lean(),
       SourceSyncEvent.find({ workspaceId, startedAt: { $gte: start } }).select('status startedAt').lean(),
       Document.find({ workspaceId, status: 'Indexed' }).select('source chunks').lean(),
@@ -181,28 +313,11 @@ router.get('/analytics', async (req, res, next) => {
       modelFor(COLLECTIONS.caseStudy).findOne({ workspaceId }).select('payload').lean(),
     ]);
 
-    const ingestionBuckets = buckets.map(() => ({ Indexed: new Set(), Failed: new Set() }));
-    let hasIngestionTimestamps = false;
-    let hasDocumentIngestionTimestamps = false;
-    for (const record of ingestions) {
-      const firstStatus = record.statusHistory?.[0];
-      const ingestedAt = firstStatus ? new Date(firstStatus.changedAt) : null;
-      if (ingestedAt && !Number.isNaN(ingestedAt.getTime())) {
-        hasDocumentIngestionTimestamps = true;
-        if (ingestedAt >= start) buckets[indexFor(ingestedAt)].docs += 1;
-      }
-      for (const item of record.statusHistory || []) {
-        const changedAt = new Date(item.changedAt);
-        if (Number.isNaN(changedAt.getTime())) continue;
-        hasIngestionTimestamps = true;
-        if (changedAt < start || !['Indexed', 'Failed'].includes(item.status)) continue;
-        ingestionBuckets[indexFor(changedAt)][item.status].add(record.documentId);
-      }
-    }
-    ingestionBuckets.forEach((counts, index) => {
-      buckets[index].Indexed = counts.Indexed.size;
-      buckets[index].Failed = counts.Failed.size;
-    });
+    const ingestionData = ingestionAnalytics[0] || {};
+    for (const { _id, count } of ingestionData.ingestedDocuments || []) buckets[_id].docs = count;
+    for (const { _id, count } of ingestionData.statusChanges || []) buckets[_id.bucket][_id.status] = count;
+    const hasIngestionTimestamps = (ingestionData.hasIngestionTimestamps?.length ?? 0) > 0;
+    const hasDocumentIngestionTimestamps = (ingestionData.hasDocumentIngestionTimestamps?.length ?? 0) > 0;
     for (const search of searches) {
       const bucket = buckets[indexFor(new Date(search.createdAt))];
       bucket.searches += 1;
@@ -341,30 +456,100 @@ function publicInvitation(invitation) {
   };
 }
 
+async function getWorkspaceMembers(workspaceId) {
+  const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
+  const [users, invitations, storedMembers] = await Promise.all([
+    User.find({ workspaceId, isActive: true }).select('_id name email role team lastLoginAt').sort({ name: 1 }).lean(),
+    WorkspaceInvitation.find({ workspaceId, status: 'pending' }).sort({ createdAt: 1 }).lean(),
+    TeamMemberRecord.find({ workspaceId }).sort({ key: 1 }).lean(),
+  ]);
+  const membersByEmail = new Map();
+  for (const record of storedMembers) {
+    const member = publicStoredTeamMember(record);
+    if (!member.name || !member.email || !['Active', 'Invited'].includes(member.status)) continue;
+    membersByEmail.set(member.email, member);
+  }
+  for (const user of users) {
+    const member = publicMember(user);
+    membersByEmail.set(member.email.toLowerCase(), member);
+  }
+  for (const invitation of invitations) {
+    const member = publicInvitation(invitation);
+    membersByEmail.set(member.email.toLowerCase(), member);
+  }
+  return [...membersByEmail.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function getWorkspaceActivity(workspaceId) {
+  const [searches, syncs, ingestions] = await Promise.all([
+    SearchEvent.find({ workspaceId }).sort({ createdAt: -1 }).limit(30).select('userId query createdAt').lean(),
+    SourceSyncEvent.find({ workspaceId }).sort({ startedAt: -1 }).limit(30).select('sourceId status startedAt completedAt').lean(),
+    IngestionRecord.find({ workspaceId }).sort({ updatedAt: -1 }).limit(30).select('documentId statusHistory').lean(),
+  ]);
+  const userIds = [...new Set(searches.map((event) => String(event.userId)).filter((id) => mongoose.isValidObjectId(id)))];
+  const documentIds = [...new Set(ingestions.map((record) => record.documentId))];
+  const sourceIds = [...new Set(syncs.map((event) => event.sourceId))];
+  const [users, documents, sources] = await Promise.all([
+    userIds.length ? User.find({ _id: { $in: userIds } }).select('_id name').lean() : [],
+    documentIds.length ? Document.find({ workspaceId, id: { $in: documentIds } }).select('id name').lean() : [],
+    sourceIds.length ? Source.find({ workspaceId, id: { $in: sourceIds } }).select('id name').lean() : [],
+  ]);
+  const userNames = new Map(users.map((user) => [String(user._id), user.name]));
+  const documentNames = new Map(documents.map((document) => [document.id, document.name]));
+  const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
+  const events = [];
+  for (const event of searches) events.push({
+    kind: 'search', who: userNames.get(String(event.userId)) || 'Workspace member',
+    what: `searched “${event.query}”`, createdAt: event.createdAt,
+  });
+  for (const event of syncs) events.push({
+    kind: 'sync', who: 'Source service',
+    what: `${sourceNames.get(event.sourceId) || event.sourceId} sync ${event.status}`,
+    createdAt: event.completedAt || event.startedAt,
+  });
+  for (const record of ingestions) {
+    for (const item of record.statusHistory || []) {
+      if (!['Indexed', 'Failed'].includes(item.status)) continue;
+      events.push({
+        kind: 'upload', who: 'Document processing',
+        what: `${item.status.toLowerCase()} “${documentNames.get(record.documentId) || record.documentId}”`,
+        createdAt: item.changedAt,
+      });
+    }
+  }
+  events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const data = events.slice(0, 12);
+  return { data, count: Math.min(events.length, 12) };
+}
+
+router.get('/team-page', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const Workspace = modelFor(COLLECTIONS.workspace);
+    const [members, workspace, activity, sources] = await Promise.all([
+      getWorkspaceMembers(workspaceId),
+      Workspace.findOne({ key: workspaceId }).select('name plan region created -_id').lean(),
+      getWorkspaceActivity(workspaceId),
+      Source.find({ workspaceId }).select('id name status -_id').sort({ key: 1 }).lean(),
+    ]);
+    if (!workspace) return fail(res, 404, 'Workspace not found.');
+    return res.json({ data: {
+      members,
+      currentUserId: req.user.id,
+      workspace,
+      activity: activity.data,
+      sources,
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/team', async (req, res, next) => {
   try {
     await connectDatabase();
-    const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
-    const [users, invitations, storedMembers] = await Promise.all([
-      User.find({ workspaceId: req.user.workspaceId, isActive: true }).select('_id name email role team lastLoginAt').sort({ name: 1 }).lean(),
-      WorkspaceInvitation.find({ workspaceId: req.user.workspaceId, status: 'pending' }).sort({ createdAt: 1 }).lean(),
-      TeamMemberRecord.find({ workspaceId: req.user.workspaceId }).sort({ key: 1 }).lean(),
-    ]);
-    const membersByEmail = new Map();
-    for (const record of storedMembers) {
-      const member = publicStoredTeamMember(record);
-      if (!member.name || !member.email || !['Active', 'Invited'].includes(member.status)) continue;
-      membersByEmail.set(member.email, member);
-    }
-    for (const user of users) {
-      const member = publicMember(user);
-      membersByEmail.set(member.email.toLowerCase(), member);
-    }
-    for (const invitation of invitations) {
-      const member = publicInvitation(invitation);
-      membersByEmail.set(member.email.toLowerCase(), member);
-    }
-    const data = [...membersByEmail.values()].sort((left, right) => left.name.localeCompare(right.name));
+    const data = await getWorkspaceMembers(req.user.workspaceId);
     return res.json({ data, count: data.length });
   } catch (error) {
     return next(error);
@@ -486,45 +671,8 @@ router.delete('/team/:id', async (req, res, next) => {
 router.get('/activity', async (req, res, next) => {
   try {
     await connectDatabase();
-    const workspaceId = req.user.workspaceId;
-    const [searches, syncs, ingestions] = await Promise.all([
-      SearchEvent.find({ workspaceId }).sort({ createdAt: -1 }).limit(30).select('userId query createdAt').lean(),
-      SourceSyncEvent.find({ workspaceId }).sort({ startedAt: -1 }).limit(30).select('sourceId status startedAt completedAt').lean(),
-      IngestionRecord.find({ workspaceId }).sort({ updatedAt: -1 }).limit(30).select('documentId statusHistory').lean(),
-    ]);
-    const userIds = [...new Set(searches.map((event) => String(event.userId)).filter((id) => mongoose.isValidObjectId(id)))];
-    const documentIds = [...new Set(ingestions.map((record) => record.documentId))];
-    const sourceIds = [...new Set(syncs.map((event) => event.sourceId))];
-    const [users, documents, sources] = await Promise.all([
-      userIds.length ? User.find({ _id: { $in: userIds } }).select('_id name').lean() : [],
-      documentIds.length ? Document.find({ workspaceId, id: { $in: documentIds } }).select('id name').lean() : [],
-      sourceIds.length ? Source.find({ workspaceId, id: { $in: sourceIds } }).select('id name').lean() : [],
-    ]);
-    const userNames = new Map(users.map((user) => [String(user._id), user.name]));
-    const documentNames = new Map(documents.map((document) => [document.id, document.name]));
-    const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
-    const events = [];
-    for (const event of searches) events.push({
-      kind: 'search', who: userNames.get(String(event.userId)) || 'Workspace member',
-      what: `searched “${event.query}”`, createdAt: event.createdAt,
-    });
-    for (const event of syncs) events.push({
-      kind: 'sync', who: 'Source service',
-      what: `${sourceNames.get(event.sourceId) || event.sourceId} sync ${event.status}`,
-      createdAt: event.completedAt || event.startedAt,
-    });
-    for (const record of ingestions) {
-      for (const item of record.statusHistory || []) {
-        if (!['Indexed', 'Failed'].includes(item.status)) continue;
-        events.push({
-          kind: 'upload', who: 'Document processing',
-          what: `${item.status.toLowerCase()} “${documentNames.get(record.documentId) || record.documentId}”`,
-          createdAt: item.changedAt,
-        });
-      }
-    }
-    events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return res.json({ data: events.slice(0, 12), count: Math.min(events.length, 12) });
+    const result = await getWorkspaceActivity(req.user.workspaceId);
+    return res.json(result);
   } catch (error) {
     return next(error);
   }

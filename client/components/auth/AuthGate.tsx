@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { ApiError, apiRequest } from '@/lib/api'
 import { Logo, Skeleton } from '@/components/ui'
 
@@ -10,13 +10,16 @@ type AuthState = 'checking' | 'authenticated' | 'unavailable'
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const initialPathname = useRef(pathname)
+  const sessionCheckPath = initialPathname.current === '/team' ? '/api/team-page' : '/api/auth/me'
   const [state, setState] = useState<AuthState>('checking')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let active = true
     setState('checking')
-    apiRequest('/api/auth/me')
+    apiRequest(sessionCheckPath)
       .then(() => { if (active) setState('authenticated') })
       .catch((error: unknown) => {
         if (!active) return
@@ -27,7 +30,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         setState('unavailable')
       })
     return () => { active = false }
-  }, [attempt, router])
+  }, [attempt, router, sessionCheckPath])
 
   if (state === 'authenticated') return children
   if (state === 'unavailable') {
