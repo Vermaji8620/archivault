@@ -118,30 +118,36 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
   const loadData = useCallback(async () => {
     setLoading(true)
     setLoadError('')
-    try {
-      const [documentResult, folderResult] = await Promise.all([
-        apiRequest<ApiList<ApiDocument>>('/api/documents'),
-        apiRequest<ApiList<{ name: string }>>('/api/folders'),
-      ])
-      const [collectionResult, sourceResult] = await Promise.allSettled([
-        apiRequest<ApiList<ApiCollection>>('/api/collections'),
-        apiRequest<ApiList<ApiSource>>('/api/sources'),
-      ])
-      setDocs(documentResult.data.map(normalizeDocument))
-      setFolders(folderResult.data.map((item) => item.name))
-      if (collectionResult.status === 'fulfilled') {
-        setCollections(collectionResult.value.data.filter((item) => typeof item.name === 'string' && item.name.trim()))
+
+    const folderRequest = apiRequest<ApiList<{ name: string }>>('/api/folders')
+      .then(({ data }) => setFolders(data.map((item) => item.name)))
+      .catch(() => undefined)
+    const collectionRequest = apiRequest<ApiList<ApiCollection>>('/api/collections')
+      .then(({ data }) => {
+        setCollections(data.filter((item) => typeof item.name === 'string' && item.name.trim()))
         setCollectionsError('')
-      } else {
+      })
+      .catch((error: unknown) => {
         setCollections([])
-        setCollectionsError(collectionResult.reason instanceof ApiError ? collectionResult.reason.message : 'Collections could not be loaded.')
-      }
-      setSources(sourceResult.status === 'fulfilled' ? sourceResult.value.data : [])
+        setCollectionsError(error instanceof ApiError ? error.message : 'Collections could not be loaded.')
+      })
+    const sourceRequest = apiRequest<ApiList<ApiSource>>('/api/sources')
+      .then(({ data }) => setSources(data))
+      .catch(() => setSources([]))
+
+    try {
+      const documentResult = await apiRequest<ApiList<ApiDocument>>('/api/documents')
+      const loadedDocuments = documentResult.data.map(normalizeDocument)
+      setDocs(loadedDocuments)
+      const fallbackFolders = [...new Set(loadedDocuments.map((document) => document.folder).filter(Boolean))]
+      setFolders((current) => current.length ? current : fallbackFolders)
     } catch (error) {
       setLoadError(error instanceof ApiError ? error.message : 'Documents could not be loaded. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
+
+    void Promise.all([folderRequest, collectionRequest, sourceRequest])
   }, [])
 
   useEffect(() => { void loadData() }, [loadData, reload])
