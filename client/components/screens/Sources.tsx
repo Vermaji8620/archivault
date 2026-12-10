@@ -3,10 +3,12 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown, KeyRound, Link2, Loader2, Lock, Plus, RefreshCw, Rows3, Server } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Card, DataTag, Modal, PageHeader, Pill, Progress, Section, SourceIcon, cx, useToast } from '../ui'
+import { Card, DataTag, Modal, PageHeader, Pill, Progress, Section, Skeleton, SourceIcon, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import type { SourceId } from '../../lib/data'
+import { getIndexedChunkTotal } from '../../lib/document-metrics'
+import type { ChunkCountDocument } from '../../lib/document-metrics'
 import { ease, listVariants } from '../../lib/motion'
 
 type Status = 'connected' | 'syncing' | 'disconnected' | 'connecting'
@@ -21,7 +23,6 @@ interface Src {
   status: Status
   demo?: boolean
   last: string
-  docs: number
   progress: number
   schedule: string
   locations: string[]
@@ -37,7 +38,6 @@ interface SourceRecord {
   status?: Exclude<Status, 'connecting'> | null
   isDemo?: boolean | null
   lastSync?: string | null
-  documentCount?: number | null
   syncProgress?: number | null
   schedule?: string | null
   locations?: string[] | null
@@ -46,6 +46,7 @@ interface SourceRecord {
 }
 
 interface SourceMutationResponse { data: { source: SourceRecord } }
+interface SourceDocument extends ChunkCountDocument { source: string }
 
 function normalizeSource(source: SourceRecord): Src {
   return {
@@ -56,7 +57,6 @@ function normalizeSource(source: SourceRecord): Src {
     status: source.status ?? 'disconnected',
     demo: source.isDemo ?? false,
     last: source.lastSync ? formatLastSync(source.lastSync) : 'Never',
-    docs: source.documentCount ?? 0,
     progress: source.syncProgress ?? 0,
     schedule: source.schedule ?? 'Weekly',
     locations: source.locations ?? [],
@@ -83,12 +83,27 @@ function statusPill(s: Src) {
   return <Pill tone="neutral" dot>Not connected</Pill>
 }
 
+function SourceCardSkeleton() {
+  return (
+    <Card hover={false} className="flex flex-col gap-5 p-6">
+      <div className="flex items-start justify-between gap-3"><div className="flex items-center gap-3.5"><Skeleton className="h-[52px] w-[52px] rounded-2xl" /><div className="flex flex-col gap-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-24" /></div></div><Skeleton className="h-6 w-24 rounded-full" /></div>
+      <div className="flex flex-col gap-2"><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-4/5" /></div>
+      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-line-soft bg-canvas/70 p-4"><div className="flex flex-col gap-2"><Skeleton className="h-2.5 w-28" /><Skeleton className="h-3.5 w-20" /></div><div className="flex flex-col gap-2"><Skeleton className="h-2.5 w-24" /><Skeleton className="h-3.5 w-12" /></div><div className="col-span-2 flex flex-col gap-2"><div className="flex justify-between"><Skeleton className="h-2.5 w-20" /><Skeleton className="h-2.5 w-8" /></div><Skeleton className="h-2 w-full rounded-full" /></div></div>
+      <div className="flex gap-3"><Skeleton className="h-11 flex-1 rounded-full" /><Skeleton className="h-11 flex-1 rounded-full" /></div>
+    </Card>
+  )
+}
+
 export default function Sources() {
   const toast = useToast()
   const [sources, setSources] = useState<Src[]>([])
   const [loading, setLoading] = useState(true)
+  const [documentsLoading, setDocumentsLoading] = useState(true)
+  const [documents, setDocuments] = useState<SourceDocument[] | null>(null)
+  const [documentsError, setDocumentsError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
+  const documentRequestId = useRef(0)
   const [open, setOpen] = useState<SourceId | null>(null)
   const [connectOpen, setConnectOpen] = useState(false)
   const [path, setPath] = useState('\\\\fs01\\engagements')
@@ -109,6 +124,9 @@ export default function Sources() {
     let active = true
     setLoading(true)
     setLoadError('')
+    setDocumentsLoading(true)
+    setDocumentsError('')
+    const currentDocumentRequestId = ++documentRequestId.current
     apiRequest<ApiList<SourceRecord>>('/api/sources').then(({ data }) => {
       if (!active) return
       const loadedSources = data.map(normalizeSource)
@@ -119,6 +137,21 @@ export default function Sources() {
     }).catch((error: unknown) => {
       if (active) setLoadError(error instanceof ApiError ? error.message : 'Data sources could not be loaded. Check your connection and try again.')
     }).finally(() => { if (active) setLoading(false) })
+    apiRequest<ApiList<SourceDocument>>('/api/documents').then(({ data }) => {
+      if (!active || currentDocumentRequestId !== documentRequestId.current) return
+      if (!Array.isArray(data) || data.some((document) => !document || typeof document.source !== 'string' || typeof document.status !== 'string')) {
+        throw new Error('The documents response did not contain a valid data list.')
+      }
+      setDocuments(data)
+      setDocumentsError('')
+    }).catch((error: unknown) => {
+      if (active && currentDocumentRequestId === documentRequestId.current) {
+        setDocuments(null)
+        setDocumentsError(error instanceof ApiError || error instanceof Error ? error.message : 'Document data could not be loaded.')
+      }
+    }).finally(() => {
+      if (active && currentDocumentRequestId === documentRequestId.current) setDocumentsLoading(false)
+    })
     return () => { active = false }
   }, [reload])
 
@@ -249,6 +282,14 @@ export default function Sources() {
   const orderedSources = [...sources].sort((a, b) => SOURCE_DISPLAY_ORDER[a.id] - SOURCE_DISPLAY_ORDER[b.id])
   const activeSources = orderedSources.filter((s) => s.status === 'connected' || s.status === 'syncing')
   const active = activeSources.length
+  const indexedDocumentCount = documents === null
+    ? null
+    : documents.filter((document) => document.status === 'Indexed').length
+  const indexedDocumentCountsBySource = documents?.reduce((counts, document) => {
+    if (document.status === 'Indexed') counts.set(document.source, (counts.get(document.source) ?? 0) + 1)
+    return counts
+  }, new Map<string, number>()) ?? null
+  const indexedChunkTotal = documents === null ? null : getIndexedChunkTotal(documents)
   const canConnectFileServer = sources.some((s) => s.id === 'fileserver' && s.status === 'disconnected')
 
   return (
@@ -262,13 +303,13 @@ export default function Sources() {
       <Section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
           { label: 'Active connectors', value: String(active), tag: 'case' as const, note: active ? activeSources.map((source) => source.id === 'sharepoint' ? 'SharePoint' : source.name).join(' and ') : 'No active connections' },
-          { label: 'Indexed documents', value: sources.reduce((n, s) => n + s.docs, 0).toLocaleString('en-US'), note: 'Across connected sources' },
-          { label: 'Document chunks', value: '500K+', tag: 'case' as const, note: 'Searchable passages' },
+          { label: 'Indexed documents', value: indexedDocumentCount?.toLocaleString('en-US') ?? 'Unavailable', loading: documentsLoading, unavailable: documentsError !== '' || indexedDocumentCount === null, unavailableNote: documentsError ? `Document count unavailable: ${documentsError}` : 'Document count unavailable', note: 'Across connected sources' },
+          { label: 'Document chunks', value: indexedChunkTotal?.toLocaleString('en-US') ?? 'Unavailable', loading: documentsLoading, unavailable: documentsError !== '' || indexedChunkTotal === null, tag: 'case' as const, note: 'Searchable passages' },
         ].map((k) => (
             <div key={k.label} className="card flex flex-col gap-2 p-5">
             <div className="flex items-center justify-between"><span className="label">{k.label}</span>{k.tag && <DataTag kind={k.tag} />}</div>
-            <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loading || loadError ? '—' : k.value}</span>
-            <span className="text-[13px] text-ink-muted">{loading ? 'Loading source data…' : loadError ? 'Source data unavailable' : k.note}</span>
+            {loading || ('loading' in k && k.loading) ? <Skeleton className="h-9 w-28" /> : <span className="text-3xl font-semibold tracking-tightest tabular-nums">{loadError ? '—' : ('unavailable' in k && k.unavailable ? 'Unavailable' : k.value)}</span>}
+            {loading || ('loading' in k && k.loading) ? <Skeleton className="h-3 w-4/5" /> : <span className="text-[13px] text-ink-muted">{loadError ? 'Source data unavailable' : ('unavailable' in k && k.unavailable ? ('unavailableNote' in k && k.unavailableNote ? k.unavailableNote : 'Chunk totals unavailable') : k.note)}</span>}
           </div>
         ))}
       </Section>
@@ -276,7 +317,7 @@ export default function Sources() {
       {loadError ? (
         <div role="alert"><Card hover={false} className="p-6 text-center"><p className="font-semibold">Data sources unavailable</p><p className="mt-2 text-sm text-ink-muted">{loadError}</p><button className="btn-secondary mt-4" onClick={() => setReload((n) => n + 1)}>Try again</button></Card></div>
       ) : loading ? (
-        <div role="status"><Card hover={false} className="p-8 text-center text-sm text-ink-muted">Loading data sources…</Card></div>
+        <div role="status" aria-label="Loading data sources" className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3"><span className="sr-only">Loading data sources</span>{[0, 1, 2].map((item) => <SourceCardSkeleton key={item} />)}</div>
       ) : sources.length === 0 ? (
         <Card hover={false} className="p-8 text-center"><p className="font-semibold">No data sources found</p><p className="mt-2 text-sm text-ink-muted">Connectors will appear here when they are added to the workspace.</p></Card>
       ) : <motion.div variants={listVariants} className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
@@ -301,7 +342,7 @@ export default function Sources() {
 
               <dl className="grid grid-cols-2 gap-4 rounded-2xl border border-line-soft bg-canvas/70 p-4">
                 <div><dt className="text-xs text-ink-muted">Last synchronization</dt><dd className="mt-1 text-sm font-semibold">{s.last}</dd></div>
-                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{s.docs ? s.docs.toLocaleString('en-US') : '—'}</dd></div>
+                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{indexedDocumentCountsBySource === null ? '—' : (indexedDocumentCountsBySource.get(s.id) ?? 0).toLocaleString('en-US')}</dd></div>
                 <div className="col-span-2">
                   <dt className="flex justify-between text-xs text-ink-muted"><span>Sync progress</span><span className="tabular-nums">{live ? Math.round(s.progress) + '%' : '—'}</span></dt>
                   <dd className="mt-2"><Progress value={live ? s.progress : 0} tone={s.status === 'connected' ? 'ok' : 'brand'} /></dd>

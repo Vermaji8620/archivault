@@ -5,7 +5,7 @@ import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronsUpDown, Eye, Folder, FolderOpen, LayoutGrid, List, RefreshCw, Search, Sparkles, Upload, UploadCloud, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segmented, SourceIcon, StatusBadge, cx, useToast } from '../ui'
+import { Card, EmptyState, FileBadge, Modal, PageHeader, Pill, Progress, Segmented, Skeleton, SourceIcon, StatusBadge, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import { SOURCE_LABEL, formatDate } from '../../lib/data'
@@ -63,6 +63,27 @@ function normalizeDocument(document: ApiDocument): Doc {
     excerpt: document.excerpt ?? '',
     tags: document.tags ?? [],
   }
+}
+
+function DocumentListSkeleton() {
+  return (
+    <div role="status" aria-label="Loading documents" className="overflow-x-auto rounded-2xl border border-line-soft">
+      <span className="sr-only">Loading documents</span>
+      <table aria-hidden="true" className="w-full min-w-[860px] border-collapse text-sm">
+        <thead><tr className="bg-canvas/70 text-left text-xs text-ink-muted"><th className="px-4 py-3">Document Name</th><th className="px-4 py-3">File Type</th><th className="px-4 py-3">Data Source</th><th className="px-4 py-3">Date Indexed</th><th className="px-4 py-3">Processing Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+        <tbody>{[0, 1, 2, 3, 4].map((row) => <tr key={row} className="border-t border-line-soft"><td className="px-4 py-3"><div className="flex items-center gap-3"><Skeleton className="h-10 w-10 flex-none rounded-xl" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-3/5" /><Skeleton className="h-2.5 w-2/5" /></span></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-10" /></td><td className="px-4 py-3"><div className="flex items-center gap-2"><Skeleton className="h-7 w-7 rounded-full" /><Skeleton className="h-3 w-20" /></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-20" /></td><td className="px-4 py-3"><Skeleton className="h-6 w-24 rounded-full" /></td><td className="px-4 py-3"><div className="flex justify-end gap-1"><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /></div></td></tr>)}</tbody>
+      </table>
+    </div>
+  )
+}
+
+function DocumentGridSkeleton() {
+  return (
+    <div role="status" aria-label="Loading documents" className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+      <span className="sr-only">Loading documents</span>
+      {[0, 1, 2, 3, 4, 5].map((item) => <div key={item} aria-hidden="true" className="card flex min-h-[206px] flex-col gap-4 p-4"><div className="flex items-start justify-between gap-3"><Skeleton className="h-12 w-12 rounded-xl" /><Skeleton className="h-6 w-20 rounded-full" /></div><div className="flex flex-col gap-2"><Skeleton className="h-4 w-4/5" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-3/4" /></div><div className="mt-auto flex items-center justify-between border-t border-line-soft pt-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-20" /></div></div>)}
+    </div>
+  )
 }
 
 export default function Documents({ requestedDocumentId }: { requestedDocumentId?: string } = {}) {
@@ -298,11 +319,11 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
             ) : collections.length === 0 ? (
               <p className="px-3 py-2 text-xs text-ink-muted">No collections yet.</p>
             ) : collections.map((collection) => (
-              <div key={collection.key ?? collection.name} className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 lg:w-full">
+              <button key={collection.key ?? collection.name} type="button" onClick={() => toast(`Collections open in the full product; “${collection.name}”`)} className="flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 text-left transition-colors hover:bg-canvas lg:w-full">
                 <span className="h-2.5 w-2.5 flex-none rounded-[4px] bg-brand-200" />
-                <span className="flex-1 whitespace-nowrap">{collection.name}</span>
+                <span className="flex-1 whitespace-nowrap text-left">{collection.name}</span>
                 <span className="text-xs text-ink-muted">{Number.isFinite(collection.count) ? collection.count : '—'}</span>
-              </div>
+              </button>
             ))}
           </div>
         </Card>
@@ -340,7 +361,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
           </div>
 
           <div className="mt-4 flex items-center justify-between text-[13px] text-ink-muted">
-            <span><strong className="font-semibold text-ink">{folder ?? { all: 'All Documents', recent: 'Recent', shared: 'Shared', archived: 'Archived' }[tab]}</strong> · {rows.length} document{rows.length === 1 ? '' : 's'}</span>
+            <span><strong className="font-semibold text-ink">{folder ?? { all: 'All Documents', recent: 'Recent', shared: 'Shared', archived: 'Archived' }[tab]}</strong> · {loading ? 'Loading documents…' : `${rows.length} document${rows.length === 1 ? '' : 's'}`}</span>
             {filtered && <button onClick={clear} className="font-medium text-brand-600 hover:underline">Clear filters</button>}
           </div>
 
@@ -348,20 +369,20 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
             {loadError ? (
               <EmptyState icon={<Search size={22} />} title="Documents unavailable" body={loadError} action={<button className="btn-secondary" onClick={() => setReload((n) => n + 1)}>Try again</button>} />
             ) : loading ? (
-              <div className="rounded-2xl border border-line-soft p-8 text-center text-sm text-ink-muted" role="status">Loading documents…</div>
+              view === 'list' ? <DocumentListSkeleton /> : <DocumentGridSkeleton />
             ) : rows.length === 0 ? (
               <EmptyState icon={<Search size={22} />} title="No documents match" body="Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead." action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
             ) : view === 'list' ? (
               <div className="overflow-x-auto rounded-2xl border border-line-soft">
-                <table className="w-full min-w-[50rem] table-fixed border-collapse text-sm">
+                <table className="w-full min-w-[860px] border-collapse text-sm">
                   <thead>
                     <tr className="bg-canvas/70 text-left text-xs text-ink-muted">
                       <SortHead k="name">Document Name</SortHead>
-                      <SortHead k="type" className="w-[6.25rem]">File Type</SortHead>
-                      <SortHead k="source" className="w-[8.5rem]">Data Source</SortHead>
-                      <SortHead k="indexed" className="w-[7.75rem]">Date Indexed</SortHead>
-                      <SortHead k="status" className="w-[9.5rem]">Processing Status</SortHead>
-                      <th className="w-[9.5rem] px-4 py-3 text-right font-semibold">Actions</th>
+                      <SortHead k="type">File Type</SortHead>
+                      <SortHead k="source">Data Source</SortHead>
+                      <SortHead k="indexed">Date Indexed</SortHead>
+                      <SortHead k="status">Processing Status</SortHead>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Actions</th>
                     </tr>
                   </thead>
                   <motion.tbody variants={listVariants} initial="initial" animate="enter">
@@ -381,13 +402,13 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
                           <td className="px-4 py-3">
                             <span className="flex items-center gap-2 text-ink-2">
                               <SourceIcon id={d.source} size={26} />
-                              <span className="min-w-0 break-words">{sourceLabel(d.source, sourcesById)}</span>
+                              <span className="whitespace-nowrap">{d.source === 'upload' ? <>Workspace<br />Upload</> : sourceLabel(d.source, sourcesById)}</span>
                             </span>
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-ink-2">{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</td>
                           <td className="px-4 py-3"><StatusBadge status={d.status} /></td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-wrap justify-end">
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <div className="flex flex-nowrap justify-end">
                               <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
                               <Link className="icon-btn" href="/search" aria-label={`Ask about ${d.name}`}><Sparkles size={16} /></Link>
                               {d.status === 'Failed' && d.hasStoredFile && <button className="icon-btn" disabled={retryBusyIds.has(d.id)} onClick={() => void retryDocument(d)} aria-label={`Retry ${d.name}`} title="Retry upload"><RefreshCw size={16} /></button>}

@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 
-export const USER_ROLES = ['admin', 'reviewer', 'member'];
+export const USER_ROLES = ['admin', 'editor', 'viewer'];
+const ROLE_ALIASES = new Map([['admin', 'admin'], ['editor', 'editor'], ['viewer', 'viewer'], ['reviewer', 'editor'], ['member', 'viewer']]);
+export const STORED_USER_ROLES = [...ROLE_ALIASES.keys()];
+
+export function normalizeUserRole(role) {
+  return ROLE_ALIASES.get(role) || null;
+}
 
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, minlength: 2, maxlength: 120 },
@@ -11,7 +17,7 @@ const userSchema = new mongoose.Schema({
   // Roles describe the member; workspace ownership controls data visibility.
   workspaceId: { type: String, ref: 'ArchiVaultWorkspace', required: true, trim: true, index: true },
   passwordHash: { type: String, required: true, select: false },
-  role: { type: String, enum: USER_ROLES, default: 'reviewer', index: true },
+  role: { type: String, enum: STORED_USER_ROLES, default: 'editor', index: true },
   isActive: { type: Boolean, default: true, index: true },
   lastLoginAt: { type: Date, default: null },
 }, {
@@ -28,7 +34,7 @@ export function toPublicUser(user) {
     id: String(user._id ?? user.id),
     name: user.name,
     email: user.email,
-    role: user.role,
+    role: normalizeUserRole(user.role) || 'viewer',
     title: user.title || '',
     timezone: user.timezone || 'America/New_York',
     team: user.team || 'Knowledge Management',

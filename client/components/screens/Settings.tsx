@@ -5,16 +5,16 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowRight, Bell, Bot, Building2, Loader2, Monitor, Moon, Plug, Save, Shield, Sun, User } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Card, PageHeader, Pill, Segmented, SourceIcon, Toggle, cx, useToast } from '../ui'
+import { Card, PageHeader, Pill, Segmented, Skeleton, SourceIcon, Toggle, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
+import type { AuthRole } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import { useTheme } from '../../lib/theme'
 import type { ThemePref } from '../../lib/theme'
 import { ease, spring } from '../../lib/motion'
 
 type Tab = 'profile' | 'workspace' | 'ai' | 'integrations' | 'notifications' | 'security'
-type Role = 'admin' | 'reviewer' | 'member'
-type Profile = { id: string; name: string; email: string; role: Role; title: string; timezone: string }
+type Profile = { id: string; name: string; email: string; role: AuthRole; title: string; timezone: string }
 type Workspace = { name: string; plan: string | null; region: string | null; created: string | null }
 type Source = { id: string; name: string; status: string }
 type Settings = {
@@ -52,6 +52,20 @@ function Field({ id, label, children, hint }: { id: string; label: string; child
 
 function Group({ title, desc, children }: { title: string; desc?: string; children: ReactNode }) {
   return <div className="border-t border-line-soft py-6 first:border-0 first:pt-0"><h3 className="text-[15px] font-semibold">{title}</h3>{desc && <p className="mt-1 text-[13px] text-ink-muted">{desc}</p>}<div className="mt-4">{children}</div></div>
+}
+
+function SettingsLoading() {
+  return (
+    <div role="status" aria-label="Loading settings" className="flex flex-col gap-4 lg:flex-row lg:items-start">
+      <Card hover={false} className="p-2 lg:sticky lg:top-24 lg:w-64 lg:flex-none"><nav aria-hidden="true" className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">{TABS.map((item) => <div key={item.id} className="flex min-h-[44px] flex-none items-center gap-3 rounded-xl px-3.5"><Skeleton className="h-[17px] w-[17px] rounded" /><Skeleton className="h-3 w-32" /></div>)}</nav></Card>
+      <Card hover={false} className="min-w-0 flex-1 p-6 sm:p-8">
+        <div className="border-b border-line-soft pb-6"><Skeleton className="h-4 w-24" /><Skeleton className="mt-2 h-3 w-52" /></div>
+        <div className="py-6"><div className="mb-6 flex items-center gap-4"><Skeleton className="h-16 w-16 rounded-full" /><Skeleton className="h-10 w-32 rounded-full" /></div><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map((field) => <div key={field} className="flex flex-col gap-2"><Skeleton className="h-3 w-20" /><Skeleton className="h-11 w-full rounded-full" /></div>)}</div></div>
+        <div className="border-t border-line-soft py-6"><Skeleton className="h-4 w-24" /><Skeleton className="mt-2 h-3 w-56" /><div className="mt-4 flex flex-wrap gap-2">{[0, 1, 2].map((item) => <Skeleton key={item} className="h-10 w-24 rounded-full" />)}</div></div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-6"><Skeleton className="h-3 w-64" /><Skeleton className="h-11 w-36 rounded-full" /></div>
+      </Card>
+    </div>
+  )
 }
 
 function initials(name: string) {
@@ -135,7 +149,7 @@ export default function SettingsPage() {
       <PageHeader title="Settings" subtitle="Your profile, workspace, AI behaviour and access controls." />
       {loadError && <div className="flex items-center justify-between gap-4 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><span>{loadError}</span><button className="btn-secondary !min-h-[36px]" onClick={() => void load()}>Retry</button></div>}
 
-      {loading ? <Card className="h-96 animate-pulse bg-surface-2" hover={false}><span className="sr-only">Loading settings</span></Card> : loaded ? (
+      {loading ? <SettingsLoading /> : loaded ? (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
           <Card className="p-2 lg:sticky lg:top-24 lg:w-64 lg:flex-none">
             <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto scrollbar-none lg:flex-col">

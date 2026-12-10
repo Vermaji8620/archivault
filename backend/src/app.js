@@ -83,6 +83,19 @@ function normalizeSearchText(value) {
   return String(value).toLocaleLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
 }
 
+function extractEvidenceExcerpt(passage, terms) {
+  const text = passage.replace(/\s+/g, ' ').trim();
+  const sentences = text.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)?.map((sentence) => sentence.trim()).filter(Boolean) || [];
+  const ranked = sentences.map((sentence, index) => ({
+    sentence,
+    index,
+    score: terms.reduce((score, term) => score + (normalizeSearchText(sentence).includes(term) ? 1 : 0), 0),
+  })).sort((a, b) => b.score - a.score || a.index - b.index);
+  const excerpt = ranked[0]?.sentence || text;
+  const words = excerpt.split(/\s+/).filter(Boolean);
+  return words.length > 25 ? `…${words.slice(0, 25).join(' ')}…` : `…${excerpt}…`;
+}
+
 function dateFilterCutoff(dateFilter) {
   if (dateFilter === 'any') return null;
   const cutoff = new Date();
@@ -177,6 +190,13 @@ app.post('/api/search', async (req, res, next) => {
     const totalMatches = matches.length;
     const matchedDocuments = new Set(matches.map((match) => match.documentId)).size;
     const passages = matches.slice(0, 20).map(({ score: _score, passageIndex: _passageIndex, ...match }) => match);
+    const citedDocumentIds = new Set();
+    const answerExcerpts = [];
+    passages.forEach((passage, passageIndex) => {
+      if (answerExcerpts.length >= 3 || citedDocumentIds.has(passage.documentId)) return;
+      citedDocumentIds.add(passage.documentId);
+      answerExcerpts.push({ text: extractEvidenceExcerpt(passage.passage, terms), passageIndex });
+    });
     const createdAt = new Date();
     const searchEvent = await SearchEvent.create({
       workspaceId: req.user.workspaceId,
@@ -194,6 +214,7 @@ app.post('/api/search', async (req, res, next) => {
       data: {
         query,
         passages,
+        answer: { excerpts: answerExcerpts },
         totalMatches,
         matchedDocuments,
         searchedPassages,

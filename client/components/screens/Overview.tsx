@@ -5,18 +5,25 @@ import { motion } from 'framer-motion'
 import { ArrowRight, Database, FileStack, Layers, Sparkles, Target, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { AreaTrend, BarTrend, Donut, Legend, Swatch } from '../charts'
-import { Card, CardHeader, CountUp, DataTag, PageHeader, Pill, Progress, Section, Segmented } from '../ui'
+import { AreaTrend, BarTrend, ChartSkeleton, Donut, DonutSkeleton, Legend, Swatch } from '../charts'
+import { Card, CardHeader, CountUp, DataTag, PageHeader, Pill, Progress, Section, Segmented, Skeleton } from '../ui'
 import { ANSWERS, SOURCE_LABEL, USER } from '../../lib/data'
 import type { Range, SourceId } from '../../lib/data'
 import type { ChartTone } from '../../lib/theme'
 import { listVariants } from '../../lib/motion'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
+import { getIndexedChunkTotal } from '../../lib/document-metrics'
 
 interface OverviewDocument { id: string; source: string; status: string; indexed?: string | null; chunks?: number | null }
 interface DashboardSource { id: string; name: string; status: string }
 interface CaseStudy { facts?: { accuracy?: number } }
+interface QueryActivityPoint extends Record<string, string | number> { label: string; queries: number }
+interface AnalyticsQueryActivityResponse {
+  data: {
+    queryActivityByRange: Record<Range, QueryActivityPoint[]>
+  }
+}
 const SOURCE_TONES: Record<string, ChartTone> = { sharepoint: 'brand', gdrive: 'soft', fileserver: 'softer' }
 const SOURCE_DISPLAY_ORDER: Record<string, number> = { sharepoint: 0, gdrive: 1, fileserver: 2 }
 
@@ -92,7 +99,7 @@ function greeting() {
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 }
 
-function Kpi({ icon, label, value, tag, children }: { icon: ReactNode; label: string; value: string; tag?: 'case'; children?: ReactNode }) {
+function Kpi({ icon, label, value, tag, loading = false, children }: { icon: ReactNode; label: string; value: string; tag?: 'case'; loading?: boolean; children?: ReactNode }) {
   return (
     <Card className="flex flex-col gap-3 p-5">
       <div className="flex items-center justify-between gap-2">
@@ -100,8 +107,8 @@ function Kpi({ icon, label, value, tag, children }: { icon: ReactNode; label: st
         {tag && <DataTag kind={tag} />}
       </div>
       <p className="label">{label}</p>
-      <CountUp value={value} className="text-[34px] font-semibold leading-none tracking-tightest" />
-      <div className="text-[13px] text-ink-muted">{children}</div>
+      {loading ? <Skeleton className="h-9 w-24" /> : <CountUp value={value} className="text-[34px] font-semibold leading-none tracking-tightest" />}
+      <div className="min-h-5 text-[13px] text-ink-muted">{loading ? <Skeleton className="mt-1 h-3 w-4/5" /> : children}</div>
     </Card>
   )
 }
@@ -121,6 +128,8 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
   const [documentsError, setDocumentsError] = useState('')
   const [sourcesError, setSourcesError] = useState('')
   const [caseStudyError, setCaseStudyError] = useState('')
+  const [queryActivityByRange, setQueryActivityByRange] = useState<Record<Range, QueryActivityPoint[]>>({ '7D': [], '30D': [], '90D': [] })
+  const [queryActivityLoading, setQueryActivityLoading] = useState(true)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [reload, setReload] = useState(0)
@@ -159,13 +168,13 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
           setCaseStudyAccuracy(accuracy)
           setCaseStudyError('')
         } else {
-          const message = 'Case study accuracy is unavailable.'
+          const message = 'Accuracy is unavailable.'
           setCaseStudyAccuracy(null)
           setCaseStudyError(message)
           errors.push(message)
         }
       } else {
-        const message = caseStudyResult.reason instanceof ApiError ? caseStudyResult.reason.message : 'Case study metrics could not be loaded.'
+        const message = caseStudyResult.reason instanceof ApiError ? caseStudyResult.reason.message : 'Metrics could not be loaded.'
         setCaseStudyAccuracy(null)
         setCaseStudyError(message)
         errors.push(message)
@@ -174,12 +183,22 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [reload])
+  useEffect(() => {
+    let active = true
+    setQueryActivityLoading(true)
+    apiRequest<AnalyticsQueryActivityResponse>('/api/analytics/query-activity').then((result) => {
+      if (!active) return
+      setQueryActivityByRange(result.data.queryActivityByRange)
+    }).catch(() => {
+      if (!active) return
+      setQueryActivityByRange({ '7D': [], '30D': [], '90D': [] })
+    }).finally(() => { if (active) setQueryActivityLoading(false) })
+    return () => { active = false }
+  }, [reload])
   const indexedDocuments = documents.filter((document) => document.status === 'Indexed')
-  const indexedChunksComplete = indexedDocuments.every((document) => Number.isInteger(document.chunks) && (document.chunks ?? -1) >= 0)
+  const indexedChunkTotal = getIndexedChunkTotal(documents)
+  const indexedChunksComplete = indexedChunkTotal !== null
   const indexedDatesComplete = indexedDocuments.every((document) => parseLocalDate(document.indexed) !== null)
-  const indexedChunkTotal = indexedChunksComplete
-    ? indexedDocuments.reduce((sum, document) => sum + (document.chunks ?? 0), 0)
-    : null
   const documentsAddedThisMonth = indexedDocuments.filter((document) => isInCurrentMonth(document.indexed)).length
   const indexedTrend = indexedDatesComplete ? buildIndexedTrend(indexedDocuments, range) : null
   const chunkTrend = indexedDatesComplete && indexedChunksComplete ? indexedTrend : null
@@ -246,40 +265,40 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
       {loadError && <div className="rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-ink-2" role="alert"><p>{loadError}</p><button className="mt-2 font-semibold text-brand-600 hover:underline" onClick={() => setReload((n) => n + 1)}>Try again</button></div>}
 
       <motion.section variants={listVariants} aria-label="Key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi icon={<FileStack size={18} />} label="Total Documents Indexed" value={loading ? '—' : documentsError ? 'Unavailable' : indexedDocuments.length.toLocaleString('en-US')}>
-          {loading ? 'Loading workspace metrics…' : documentsError ? 'Document metrics unavailable' : !indexedDatesComplete ? 'Monthly indexed count unavailable' : <><span className="font-semibold text-ok">+{documentsAddedThisMonth.toLocaleString('en-US')}</span> this month </>}
+        <Kpi icon={<FileStack size={18} />} label="Total Documents Indexed" value={documentsError ? 'Unavailable' : indexedDocuments.length.toLocaleString('en-US')} loading={loading}>
+          {documentsError ? 'Document metrics unavailable' : !indexedDatesComplete ? 'Monthly indexed count unavailable' : <><span className="font-semibold text-ok">+{documentsAddedThisMonth.toLocaleString('en-US')}</span> this month </>}
         </Kpi>
-        <Kpi icon={<Layers size={18} />} label="Document Chunks Processed" value={loading ? '—' : documentsError || indexedChunkTotal === null ? 'Unavailable' : indexedChunkTotal.toLocaleString('en-US')} tag="case">
-          {loading ? 'Loading chunk totals…' : documentsError || indexedChunkTotal === null ? 'Chunk totals unavailable' : 'Searchable passages with source metadata'}
+        <Kpi icon={<Layers size={18} />} label="Document Chunks Processed" value={documentsError || indexedChunkTotal === null ? 'Unavailable' : indexedChunkTotal.toLocaleString('en-US')} tag="case" loading={loading}>
+          {documentsError || indexedChunkTotal === null ? 'Chunk totals unavailable' : 'Searchable passages with source metadata'}
         </Kpi>
-        <Kpi icon={<Database size={18} />} label="Connected Data Sources" value={loading ? '—' : sourcesError ? 'Unavailable' : String(connectedSources.length)} tag="case">
-          <span className="flex flex-wrap gap-1.5">
+        <Kpi icon={<Database size={18} />} label="Connected Data Sources" value={sourcesError ? 'Unavailable' : String(connectedSources.length)} tag="case" loading={loading}>
+          {sourcesError ? 'Data source details unavailable' : <span className="flex flex-wrap gap-1.5">
             {connectedSources.map((source) => <Pill key={source.id} tone="brand" className="!py-0.5 !font-medium">{sourceDisplayName(source)}</Pill>)}
-          </span>
+          </span>}
         </Kpi>
-        <Kpi icon={<Target size={18} />} label="AI Query Accuracy" value={loading ? '—' : caseStudyError || caseStudyAccuracy === null ? 'Unavailable' : `${caseStudyAccuracy}%`} tag="case">
-          {loading ? <span>Loading case study figure…</span> : caseStudyError || caseStudyAccuracy === null ? <span>Case study figure unavailable</span> : <Progress value={caseStudyAccuracy} className="mt-1" />}
+        <Kpi icon={<Target size={18} />} label="AI Query Accuracy" value={caseStudyError || caseStudyAccuracy === null ? 'Unavailable' : `${caseStudyAccuracy}%`} tag="case" loading={loading}>
+          {caseStudyError || caseStudyAccuracy === null ? <span>Figure unavailable</span> : <Progress value={caseStudyAccuracy} className="mt-1" />}
         </Kpi>
       </motion.section>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card className="flex flex-col gap-5 p-6 xl:col-span-2">
           <CardHeader
-            title="Document indexing activity"
+            title="Document ingestion activity"
             subtitle="Documents ingested per period"
             right={<Segmented label="Time range" options={RANGES} value={range} onChange={setRange} size="sm" />}
           />
-          {loading ? <p className="py-10 text-center text-sm text-ink-muted">Loading indexed document history…</p>
+          {loading ? <ChartSkeleton kind="bar" height={260} />
             : documentsError || indexedTrend === null ? <p className="py-10 text-center text-sm text-ink-muted">Indexed document history unavailable.</p>
               : <BarTrend key={range} data={indexedTrend} dataKey="docs" name="Documents" height={260} />}
         </Card>
         <Card className="flex flex-col gap-5 p-6">
           <CardHeader title="Source distribution" subtitle="Share of Indexed chunks · from workspace records" />
-          <Donut data={distribution} center={loading || documentsError || indexedChunkTotal === null ? '—' : indexedChunkTotal.toLocaleString('en-US')} centerSub="indexed chunks" height={190} />
-          {distribution.length > 0 && indexedChunkTotal !== null ? (
+          {loading ? <DonutSkeleton size={150} /> : <Donut data={distribution} center={sourcesError ? '—' : String(connectedSources.length)} centerSub="active sources" height={190} />}
+          {loading ? (
+            <div className="flex flex-col gap-2 px-3">{[0, 1, 2].map((item) => <div key={item} className="flex items-center justify-between"><Skeleton className="h-3 w-28" /><Skeleton className="h-3 w-10" /></div>)}</div>
+          ) : distribution.length > 0 && indexedChunkTotal !== null ? (
             <Legend items={distribution.map((source) => ({ name: source.name, value: `${source.value}%`, tone: source.tone }))} />
-          ) : loading ? (
-            <p className="text-center text-sm text-ink-muted">Loading indexed chunk totals…</p>
           ) : documentsError || indexedChunkTotal === null ? (
             <p className="text-center text-sm text-ink-muted">Source distribution unavailable.</p>
           ) : (
@@ -294,19 +313,21 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <Card className="flex flex-col gap-4 p-6">
           <CardHeader title="Knowledge indexing trends" subtitle={`Indexed document chunks · ${range} · from workspace records`} />
-          {loading ? <p className="py-10 text-center text-sm text-ink-muted">Loading indexed chunk history…</p>
+          {loading ? <ChartSkeleton kind="area" height={200} />
             : documentsError || chunkTrend === null ? <p className="py-10 text-center text-sm text-ink-muted">Indexed chunk history unavailable.</p>
               : <AreaTrend key={'c' + range} data={chunkTrend} dataKey="chunks" name="Chunks" height={200} />}
         </Card>
         <Card className="flex flex-col gap-4 p-6">
-          <CardHeader title="AI query activity" subtitle={`Timestamped searches · ${range} · from workspace records`} />
-          <div className="flex min-h-[200px] items-center justify-center text-center text-sm text-ink-muted">
-            Search activity history is unavailable because saved searches do not yet include timestamps.
-          </div>
+          <CardHeader title="AI query activity" subtitle={<span className="flex items-center gap-2">Questions asked · {range} </span>} />
+          {queryActivityLoading
+            ? <ChartSkeleton kind="area" height={200} />
+            : queryActivityByRange[range].length > 0
+              ? <AreaTrend key={'q' + range} data={queryActivityByRange[range]} dataKey="queries" name="Queries" height={200} />
+              : <div className="flex min-h-[200px] items-center justify-center text-center text-sm text-ink-muted">Search activity history is unavailable.</div>}
         </Card>
         <Card className="flex flex-col gap-4 p-6 lg:col-span-2 xl:col-span-1">
           <CardHeader title="Document processing status" subtitle="Across all sources · from this workspace" right={<Link href="/documents" className="text-[13px] font-medium text-brand-600 hover:underline">View all</Link>} />
-          {loading ? <p className="py-10 text-center text-sm text-ink-muted">Loading document statuses…</p>
+          {loading ? <div role="status" aria-label="Loading document statuses" className="flex flex-col gap-5 py-2">{[0, 1, 2, 3].map((item) => <div key={item} className="flex flex-col gap-2"><div className="flex items-center justify-between"><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-8" /></div><Skeleton className="h-2 w-full rounded-full" /></div>)}</div>
             : documentsError ? <p className="py-10 text-center text-sm text-ink-muted">Document status counts unavailable.</p>
               : <motion.ul variants={listVariants} className="flex flex-col gap-4">
             {statusBreakdown.map((s) => (
@@ -325,7 +346,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
 
       <Section>
         <p className="text-xs leading-relaxed text-ink-muted">
-          Workspace document totals, source distribution, indexed document and chunk trends, and processing statuses are calculated from persisted records. Search activity history is unavailable until searches include timestamps. AI query accuracy is a historical case study figure.
+          Workspace document totals, source distribution, indexed document and chunk trends, and processing statuses are calculated from persisted records.
         </p>
       </Section>
     </div>

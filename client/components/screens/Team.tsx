@@ -1,16 +1,17 @@
 'use client'
 
 import { AnimatePresence, motion } from 'framer-motion'
-import { Building2, Check, MailPlus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
+import { Building2, Check, MailPlus, Minus, RefreshCw, Search, Trash2, Upload, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, cx, useToast } from '../ui'
+import { Card, CardHeader, DataTag, Modal, PageHeader, Pill, Skeleton, cx, useToast } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
-import type { ApiList } from '../../lib/api'
-import { CASE_STUDY } from '../../lib/data'
+import type { ApiList, AuthRole } from '../../lib/api'
+import { CASE_STUDY, PERMISSIONS } from '../../lib/data'
+import type { Role as ReferenceRole } from '../../lib/data'
 import { fadeUp, listVariants } from '../../lib/motion'
 
-type Role = 'admin' | 'reviewer' | 'member'
+type Role = AuthRole
 type Member = { id: string; invitationId?: string; name: string; email: string; role: Role; team: string; status: 'Active' | 'Invited'; last: string | null }
 type CurrentUser = { id: string }
 type WorkspaceInfo = { name: string; plan: string | null; region: string | null; created: string | null }
@@ -19,11 +20,11 @@ type ActivityEvent = { kind: 'search' | 'sync' | 'upload'; who: string; what: st
 
 const ROLES: { value: Role; label: string }[] = [
   { value: 'admin', label: 'Admin' },
-  { value: 'reviewer', label: 'Reviewer' },
-  { value: 'member', label: 'Member' },
+  { value: 'editor', label: 'Editor' },
+  { value: 'viewer', label: 'Viewer' },
 ]
-const ACTIONS = ['Search and ask the AI', 'Open cited source documents', 'Upload and tag documents', 'Manage collections', 'Connect data sources', 'Manage members and roles']
 const ACT_ICON = { search: Search, sync: RefreshCw, upload: Upload }
+const PERMISSION_ROLE: Record<Role, ReferenceRole> = { admin: 'Admin', editor: 'Editor', viewer: 'Viewer' }
 
 function displayName(name: string) {
   return name.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
@@ -36,7 +37,29 @@ function initials(name: string) {
 function readableDate(value: string | null) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+}
+
+function TeamLoading() {
+  return (
+    <div role="status" aria-label="Loading workspace and team" className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card hover={false} className="flex flex-col gap-5 p-6">
+          <div className="flex items-center gap-3.5"><Skeleton className="h-12 w-12 rounded-2xl" /><div className="flex flex-col gap-2"><Skeleton className="h-4 w-36" /><Skeleton className="h-3 w-28" /></div></div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 text-sm">{['Plan', 'Members', 'Data region', 'Created', 'Sources'].map((label) => <div key={label} className="contents"><dt className="text-ink-muted">{label}</dt><dd><Skeleton className="h-4 w-28" /></dd></div>)}</dl>
+          <div className="rounded-2xl bg-canvas p-4"><Skeleton className="h-3 w-32" /><Skeleton className="mt-3 h-3 w-full" /><Skeleton className="mt-2 h-3 w-4/5" /></div>
+        </Card>
+        <Card hover={false} className="flex flex-col gap-5 p-6 lg:col-span-2">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex flex-col gap-2"><h2 className="text-[17px] font-semibold">Team members</h2><Skeleton className="h-3 w-32" /></div><Skeleton className="h-10 w-full rounded-full sm:w-56" /></div>
+          <div className="overflow-x-auto"><table aria-hidden="true" className="w-full min-w-[620px] text-sm"><thead><tr className="text-left text-xs text-ink-muted">{['Member', 'Team', 'Role', 'Last active', ''].map((heading, index) => <th key={index} className="pb-3 font-semibold">{heading}</th>)}</tr></thead><tbody>{[0, 1, 2, 3, 4].map((row) => <tr key={row} className="border-t border-line-soft"><td className="py-3 pr-3"><div className="flex items-center gap-3"><Skeleton className="h-9 w-9 flex-none rounded-full" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-40" /></span></div></td><td className="py-3 pr-3"><Skeleton className="h-3 w-28" /></td><td className="py-3 pr-3"><Skeleton className="h-9 w-[120px] rounded-full" /></td><td className="py-3 pr-3"><Skeleton className="h-3 w-20" /></td><td className="py-3"><Skeleton className="ml-auto h-9 w-9 rounded-full" /></td></tr>)}</tbody></table></div>
+        </Card>
+      </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <Card hover={false} className="flex flex-col gap-5 p-6 lg:col-span-3"><CardHeader title="Roles and permissions" subtitle="What each role can do in this workspace" /><div className="flex flex-col gap-4">{[0, 1, 2, 3, 4, 5].map((row) => <div key={row} className="flex items-center justify-between border-t border-line-soft pt-3"><Skeleton className="h-3 w-44" /><div className="flex gap-6">{[0, 1, 2].map((cell) => <Skeleton key={cell} className="h-6 w-6 rounded-full" />)}</div></div>)}</div></Card>
+        <Card hover={false} className="flex flex-col gap-5 p-6 lg:col-span-2"><CardHeader title="Activity history" subtitle="Recent workspace events" /><div className="flex flex-col gap-5">{[0, 1, 2, 3].map((row) => <div key={row} className="flex gap-3"><Skeleton className="h-9 w-9 flex-none rounded-full" /><span className="flex flex-1 flex-col gap-2 pt-1"><Skeleton className="h-3 w-full" /><Skeleton className="h-2.5 w-20" /></span></div>)}</div></Card>
+      </div>
+    </div>
+  )
 }
 
 export default function Team() {
@@ -48,7 +71,7 @@ export default function Team() {
   const [activity, setActivity] = useState<ActivityEvent[]>([])
   const [inviteOpen, setInviteOpen] = useState(false)
   const [email, setEmail] = useState('')
-  const [role, setRole] = useState<Role>('member')
+  const [role, setRole] = useState<Role>('viewer')
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -153,7 +176,7 @@ export default function Team() {
 
       {error && <div className="flex items-center justify-between gap-4 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><span>{error}</span><button className="btn-secondary !min-h-[36px]" onClick={() => void loadData()}><RefreshCw size={14} /> Retry</button></div>}
 
-      {loading ? <div className="grid grid-cols-1 gap-4 lg:grid-cols-3" aria-live="polite"><Card className="h-72 animate-pulse bg-surface-2" hover={false}><span className="sr-only">Loading workspace members</span></Card><Card className="h-72 animate-pulse bg-surface-2 lg:col-span-2" hover={false}><span className="sr-only">Loading team records</span></Card></div> : (
+      {loading ? <TeamLoading /> : (
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <Card className="flex flex-col gap-5 p-6">
@@ -170,7 +193,7 @@ export default function Team() {
               </dl>
               <div className="rounded-2xl bg-canvas p-4 text-[13px] leading-relaxed text-ink-2">
                 <span className="mb-1 flex items-center gap-2 font-semibold text-ink">Pilot program <DataTag kind="case" /></span>
-                ArchiVault currently has {CASE_STUDY.pilotCustomers} paying pilot customers. This is case-study information, not a count of this workspace's customers.
+                ArchiVault currently has {CASE_STUDY.pilotCustomers} paying pilot customers.
               </div>
             </Card>
 
@@ -183,8 +206,7 @@ export default function Team() {
                 </div>
               } />
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[620px] table-fixed text-sm">
-                  <colgroup><col className="w-[35%]" /><col className="w-[26.5%]" /><col className="w-[20%]" /><col className="w-[14%]" /><col className="w-[4.5%]" /></colgroup>
+                <table className="w-full min-w-[620px] text-sm">
                   <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Member</th><th className="pb-3 font-semibold">Team</th><th className="pb-3 font-semibold">Role</th><th className="pb-3 font-semibold">Last active</th><th className="pb-3" /></tr></thead>
                   <motion.tbody variants={listVariants} initial="initial" animate="enter">
                     <AnimatePresence initial={false}>
@@ -210,7 +232,7 @@ export default function Team() {
               <CardHeader title="Roles and permissions" subtitle="What each role can do in this workspace" />
               <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-sm">
                 <thead><tr className="text-left text-xs text-ink-muted"><th className="pb-3 font-semibold">Permission</th>{ROLES.map((item) => <th key={item.value} className="pb-3 text-center font-semibold">{item.label}</th>)}</tr></thead>
-                <tbody>{ACTIONS.map((action) => <tr key={action} className="border-t border-line-soft"><td className="py-3 pr-4 text-ink-2">{action}</td>{ROLES.map((item) => <td key={item.value} className="py-3 text-center"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand" aria-label="Available"><Check size={14} strokeWidth={2.6} /></span></td>)}</tr>)}</tbody>
+                <tbody>{PERMISSIONS.map((permission) => <tr key={permission.label} className="border-t border-line-soft"><td className="py-3 pr-4 text-ink-2">{permission.label}</td>{ROLES.map((item) => <td key={item.value} className="py-3 text-center">{permission.roles[PERMISSION_ROLE[item.value]] ? <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-brand" aria-label="Available"><Check size={14} strokeWidth={2.6} /></span> : <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted/60" aria-label="Not available"><Minus size={14} /> </span>}</td>)}</tr>)}</tbody>
               </table></div>
             </Card>
 
@@ -231,7 +253,7 @@ export default function Team() {
         <form onSubmit={invite} className="flex flex-col gap-5">
           <div><label htmlFor="inv-email" className="label mb-1.5 block">Work email</label><input id="inv-email" type="email" required className="input" placeholder="name@firm.com" value={email} onChange={(event) => setEmail(event.target.value)} autoFocus /></div>
           <div><p className="label mb-1.5">Role</p><div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role">
-            {ROLES.map((option) => <button type="button" key={option.value} role="radio" aria-checked={role === option.value} onClick={() => setRole(option.value)} className={cx('rounded-2xl border p-3 text-left text-sm transition-colors', role === option.value ? 'border-brand bg-brand-50 text-brand-600' : 'border-line hover:border-brand-200')}><span className="block font-semibold">{option.label}</span><span className="mt-0.5 block text-xs text-ink-muted">Descriptive only</span></button>)}
+            {ROLES.map((option) => <button type="button" key={option.value} role="radio" aria-checked={role === option.value} onClick={() => setRole(option.value)} className={cx('rounded-2xl border p-3 text-left text-sm transition-colors', role === option.value ? 'border-brand bg-brand-50 text-brand-600' : 'border-line hover:border-brand-200')}><span className="block font-semibold">{option.label}</span><span className="mt-0.5 block text-xs text-ink-muted">{option.value === 'admin' ? 'Full control' : option.value === 'editor' ? 'Upload & curate' : 'Search & read'}</span></button>)}
           </div></div>
           <p className="text-xs text-ink-muted">All authenticated workspace members can use the available features regardless of this label.</p>
           <div className="flex gap-3"><button type="button" className="btn-secondary flex-1" onClick={() => setInviteOpen(false)}>Cancel</button><motion.button whileTap={{ scale: 0.97 }} type="submit" disabled={saving} className="btn-primary flex-1"><MailPlus size={16} /> {saving ? 'Saving…' : 'Add invite'}</motion.button></div>

@@ -1,11 +1,11 @@
 'use client'
 
 import Link from 'next/link'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertCircle, ArrowUpRight, Clock, FileSearch, Filter, History, Loader2, RotateCcw, Search, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Card, FileBadge, PageHeader, Section, Segmented, SourceIcon, cx } from '../ui'
+import { Card, FileBadge, PageHeader, Section, Segmented, Skeleton, SourceIcon, cx } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
 import type { DocType } from '../../lib/data'
@@ -26,6 +26,7 @@ type SearchPassage = {
   location: string
   relevance: number
 }
+type SearchAnswerExcerpt = { text: string; passageIndex: number }
 type RecentSearch = {
   key: string
   query: string
@@ -39,8 +40,8 @@ type SearchResponse = {
   data: {
     query: string
     passages: SearchPassage[]
+    answer: { excerpts: SearchAnswerExcerpt[] }
     totalMatches: number
-    matchedDocuments: number
     searchedPassages: number
     recentSearch: RecentSearch
   }
@@ -52,6 +53,12 @@ const SUGGESTIONS = [
   'Find historical reports related to enterprise strategy.',
   'What solutions did we recommend for similar client challenges?',
   'Summarize previous engagement records related to this project.',
+]
+const SEARCH_STEPS = [
+  'Understanding your question',
+  'Searching indexed document passages',
+  'Ranking the most relevant passages',
+  'Building an answer from cited evidence',
 ]
 
 function displayDate(value: string | null) {
@@ -66,6 +73,7 @@ function displaySearchDate(value: string) {
 }
 
 export default function SearchPage({ initialQuery }: { initialQuery?: string }) {
+  const reduceMotion = useReducedMotion()
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
   const [focused, setFocused] = useState(false)
@@ -73,33 +81,48 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   const [error, setError] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
   const [passages, setPassages] = useState<SearchPassage[]>([])
+  const [answerExcerpts, setAnswerExcerpts] = useState<SearchAnswerExcerpt[]>([])
+  const [streamedWords, setStreamedWords] = useState(0)
+  const [searchStep, setSearchStep] = useState(0)
+  const [searchProgressComplete, setSearchProgressComplete] = useState(true)
   const [totalMatches, setTotalMatches] = useState(0)
-  const [matchedDocuments, setMatchedDocuments] = useState(0)
   const [searchedPassages, setSearchedPassages] = useState(0)
   const [selected, setSelected] = useState<SearchPassage | null>(null)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [dateFilter, setDateFilter] = useState<DateFilter>('any')
   const [showFilters, setShowFilters] = useState(false)
   const [sources, setSources] = useState<ApiSource[]>([])
+  const [sourcesLoading, setSourcesLoading] = useState(true)
   const [recent, setRecent] = useState<RecentSearch[]>([])
+  const [recentLoading, setRecentLoading] = useState(true)
   const [recentError, setRecentError] = useState('')
   const initialQueryHandled = useRef<string | null>(null)
+  const searchStepTimer = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (searchStepTimer.current !== null) window.clearTimeout(searchStepTimer.current)
+  }, [])
 
   const loadRecent = useCallback(async () => {
+    setRecentLoading(true)
     try {
       const result = await apiRequest<ApiList<RecentSearch>>('/api/recent-searches')
       setRecent(result.data)
       setRecentError('')
     } catch (loadError) {
       setRecentError(loadError instanceof ApiError ? loadError.message : 'Recent searches could not be loaded.')
+    } finally {
+      setRecentLoading(false)
     }
   }, [])
 
   useEffect(() => {
     let active = true
+    setSourcesLoading(true)
     apiRequest<ApiList<ApiSource>>('/api/sources')
       .then(({ data }) => { if (active) setSources(data) })
       .catch(() => { if (active) setSources([]) })
+      .finally(() => { if (active) setSourcesLoading(false) })
     void loadRecent()
     return () => { active = false }
   }, [loadRecent])
@@ -107,34 +130,60 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   const run = useCallback(async (value: string) => {
     const text = value.trim()
     if (!text) return
+    if (searchStepTimer.current !== null) window.clearTimeout(searchStepTimer.current)
     setDraft(text)
     setQuery(text)
     setFocused(false)
     setHasSearched(true)
     setLoading(true)
+    setSearchStep(0)
+    setSearchProgressComplete(false)
     setError('')
     setPassages([])
+    setAnswerExcerpts([])
+    setStreamedWords(0)
     setTotalMatches(0)
-    setMatchedDocuments(0)
     setSearchedPassages(0)
     setSelected(null)
+    if (reduceMotion) {
+      setSearchStep(SEARCH_STEPS.length)
+      setSearchProgressComplete(true)
+    } else {
+      let nextStep = 1
+      const advanceStep = () => {
+        setSearchStep(nextStep)
+        if (nextStep >= SEARCH_STEPS.length) {
+          searchStepTimer.current = window.setTimeout(() => {
+            searchStepTimer.current = null
+            setSearchProgressComplete(true)
+          }, 450)
+          return
+        }
+        nextStep += 1
+        searchStepTimer.current = window.setTimeout(advanceStep, 450)
+      }
+      searchStepTimer.current = window.setTimeout(advanceStep, 450)
+    }
     try {
       const result = await apiRequest<SearchResponse>('/api/search', {
         method: 'POST',
         body: JSON.stringify({ query: text, source: sourceFilter, dateRange: dateFilter }),
       })
       setPassages(result.data.passages)
+      setAnswerExcerpts(result.data.answer.excerpts)
       setTotalMatches(result.data.totalMatches)
-      setMatchedDocuments(result.data.matchedDocuments)
       setSearchedPassages(result.data.searchedPassages)
       setRecent((current) => [result.data.recentSearch, ...current.filter((item) => item.key !== result.data.recentSearch.key)].slice(0, 10))
     } catch (searchError) {
+      if (searchStepTimer.current !== null) window.clearTimeout(searchStepTimer.current)
+      searchStepTimer.current = null
+      setSearchProgressComplete(true)
       setError(searchError instanceof ApiError ? searchError.message : 'Search could not be completed. Check your connection and try again.')
     } finally {
       setLoading(false)
       void loadRecent()
     }
-  }, [dateFilter, loadRecent, sourceFilter])
+  }, [dateFilter, loadRecent, reduceMotion, sourceFilter])
 
   useEffect(() => {
     if (!initialQuery || initialQueryHandled.current === initialQuery) return
@@ -147,15 +196,52 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     void run(draft)
   }
   const reset = () => {
+    if (searchStepTimer.current !== null) window.clearTimeout(searchStepTimer.current)
+    searchStepTimer.current = null
+    setLoading(false)
+    setSearchProgressComplete(true)
     setHasSearched(false)
     setQuery('')
     setDraft('')
     setPassages([])
+    setAnswerExcerpts([])
+    setStreamedWords(0)
     setSelected(null)
     setError('')
   }
   const suggestions = SUGGESTIONS.filter((item) => !draft || item.toLowerCase().includes(draft.toLowerCase()))
   const filtersOn = sourceFilter !== 'all' || dateFilter !== 'any'
+  const citedSources = answerExcerpts.flatMap((excerpt, index) => {
+    const passage = passages[excerpt.passageIndex]
+    return passage ? [{ passage, citationNumber: index + 1 }] : []
+  })
+  const selectedCitationNumber = selected
+    ? citedSources.find(({ passage }) => passage === selected)?.citationNumber ?? passages.indexOf(selected) + 1
+    : 0
+  const answerWordCount = answerExcerpts.reduce((count, excerpt) => count + excerpt.text.split(/\s+/).filter(Boolean).length, 0)
+
+  useEffect(() => {
+    if (loading || !searchProgressComplete || answerWordCount === 0) return
+    if (reduceMotion) {
+      setStreamedWords(answerWordCount)
+      return
+    }
+    if (streamedWords >= answerWordCount) return
+    const timer = window.setTimeout(() => setStreamedWords((count) => Math.min(count + 1, answerWordCount)), 20)
+    return () => window.clearTimeout(timer)
+  }, [answerWordCount, loading, reduceMotion, searchProgressComplete, streamedWords])
+
+  let revealBudget = streamedWords
+  const revealedAnswer = answerExcerpts.map((excerpt) => {
+    const words = excerpt.text.split(/\s+/).filter(Boolean)
+    const shown = Math.max(0, Math.min(words.length, revealBudget))
+    revealBudget -= words.length
+    return { text: words.slice(0, shown).join(' '), complete: shown === words.length }
+  })
+  const answerComplete = answerExcerpts.length > 0 && (reduceMotion || revealedAnswer.every(({ complete }) => complete))
+  const selectedPassageWords = selected?.passage.trim().split(/\s+/).filter(Boolean) ?? []
+  const selectedPassagePreview = selectedPassageWords.slice(0, 25).join(' ')
+  const selectedPassageHasMore = selectedPassageWords.length > 25
 
   return (
     <div className="flex flex-col gap-6">
@@ -207,7 +293,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
               <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-line bg-surface px-5 py-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="label">Source</span>
-                  <Segmented label="Source filter" size="sm" value={sourceFilter} onChange={setSourceFilter} options={[{ value: 'all', label: 'All' }, ...sources.map((source) => ({ value: source.id, label: source.name }))]} />
+                  {sourcesLoading ? <div role="status" aria-label="Loading source filters" className="flex gap-2"><Skeleton className="h-8 w-12 rounded-full" /><Skeleton className="h-8 w-20 rounded-full" /><Skeleton className="h-8 w-24 rounded-full" /></div> : <Segmented label="Source filter" size="sm" value={sourceFilter} onChange={setSourceFilter} options={[{ value: 'all', label: 'All' }, ...sources.map((source) => ({ value: source.id, label: source.name }))]} />}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="label">Indexed</span>
@@ -237,7 +323,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
           </Card>
           <Card className="p-6" hover={false}>
             <h2 className="flex items-center gap-2 text-[17px] font-semibold"><History size={17} className="text-ink-muted" /> Recent searches</h2>
-            {recentError ? <p className="mt-4 text-sm text-warn">{recentError}</p> : recent.length ? (
+            {recentLoading ? <div role="status" aria-label="Loading recent searches" className="mt-4 flex flex-col gap-1">{[0, 1, 2, 3].map((item) => <div key={item} aria-hidden="true" className="flex items-start gap-3 rounded-xl px-2 py-3"><Skeleton className="mt-0.5 h-4 w-4 flex-none rounded-full" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-full" /><Skeleton className="h-2.5 w-3/5" /></span></div>)}</div> : recentError ? <p className="mt-4 text-sm text-warn">{recentError}</p> : recent.length ? (
               <ul className="mt-4 flex flex-col">
                 {recent.map((item) => (
                   <li key={item.key}>
@@ -259,16 +345,19 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
               <button onClick={reset} className="btn-ghost !min-h-[36px] !px-3 text-[13px]"><RotateCcw size={14} /> New search</button>
             </div>
 
-            {loading ? (
-              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-8 rounded-2xl border border-line bg-surface p-5" aria-live="polite">
+            {loading || (hasSearched && !searchProgressComplete && !error) ? (
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-8 rounded-2xl border border-line bg-surface p-5" role="status" aria-label="Searching indexed documents">
                 <div className="flex items-center gap-3 text-sm font-medium text-ink-2"><Loader2 size={18} className="animate-spin text-brand" /> Searching indexed document text…</div>
-                <div className="mt-5 flex flex-col gap-3">
-                  <p className="flex items-center gap-2 text-xs text-ink-muted"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" /> Matching stored passages to your query</p>
-                  {[92, 78, 64].map((width) => (
-                    <div key={width} className="relative h-3 overflow-hidden rounded-full bg-line-soft" style={{ width: width + '%' }}>
-                      <motion.div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-surface-2 to-transparent" animate={{ x: ['-100%', '300%'] }} transition={{ duration: 1.4, repeat: Infinity, ease: 'linear' }} />
-                    </div>
+                <div className="mt-5 flex flex-col gap-3" aria-live="polite">
+                  {SEARCH_STEPS.map((step, index) => (
+                    <motion.div key={step} initial={{ opacity: 0, x: -6 }} animate={{ opacity: index <= searchStep ? 1 : 0.35, x: 0 }} className="flex items-center gap-3 text-sm">
+                      {index < searchStep ? <motion.span initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.28, ease }} className="flex h-5 w-5 items-center justify-center rounded-full bg-brand text-[10px] text-white">✓</motion.span> : index === searchStep ? <span className="flex h-5 w-5 items-center justify-center gap-[3px]">{[0, 1, 2].map((dot) => <motion.span key={dot} className="h-1.5 w-1.5 rounded-full bg-brand" animate={reduceMotion ? undefined : { opacity: [0.3, 1, 0.3], y: [0, -2, 0] }} transition={{ duration: 0.9, repeat: Infinity, delay: dot * 0.15 }} />)}</span> : <span className="h-5 w-5 rounded-full border-2 border-line" />}
+                      <span className={index <= searchStep ? 'text-ink' : 'text-ink-muted'}>{step}</span>
+                    </motion.div>
                   ))}
+                </div>
+                <div aria-hidden="true" className="mt-5 space-y-2">
+                  {[92, 78, 64].map((width) => <div key={width} className="relative h-3 overflow-hidden rounded-full bg-line-soft" style={{ width: `${width}%` }}>{!reduceMotion && <motion.div className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-surface-2 to-transparent" animate={{ x: ['-100%', '300%'] }} transition={{ duration: 1.4, repeat: Infinity, ease: 'linear' }} />}</div>)}
                 </div>
               </motion.div>
             ) : error ? (
@@ -281,42 +370,59 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                 <p className="text-xs text-ink-muted">{searchedPassages} stored passages searched</p>
               </div>
             ) : (
+              <>
               <div className="mt-6 flex gap-3">
-                <span className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-brand-50 text-brand"><Sparkles size={17} /></span>
+                <motion.span animate={reduceMotion ? undefined : { rotate: [0, 8, -8, 0] }} transition={{ duration: 1.4 }} className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-brand-50 text-brand"><Sparkles size={17} /></motion.span>
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] font-semibold">ArchiVault <span className="font-normal text-ink-muted">· searched {searchedPassages.toLocaleString()} stored passages</span></p>
-                  <p className="mt-4 text-[15px] leading-relaxed text-ink-2">Found {totalMatches.toLocaleString()} matching passage{totalMatches === 1 ? '' : 's'}. The highest-ranked matches are listed below.</p>
-                  <div className="mt-6 border-t border-line-soft pt-6">
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                      <p className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} className="text-ok" /> Grounded in {matchedDocuments.toLocaleString()} source document{matchedDocuments === 1 ? '' : 's'}</p>
-                      {totalMatches > passages.length && <span className="text-xs text-ink-muted">Showing the top {passages.length}</span>}
-                    </div>
-                    <motion.ol variants={listVariants} initial="initial" animate="enter" className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      {passages.map((item, index) => (
-                        <li key={item.documentId + ':' + item.location + ':' + index}>
-                          <motion.button
-                            variants={fadeUp}
-                            whileHover={{ y: -2 }}
-                            whileTap={{ scale: 0.99 }}
-                            onClick={() => setSelected(item)}
-                            className={cx('flex h-full w-full gap-3 rounded-2xl border p-4 text-left transition-[border-color,box-shadow]', selected === item ? 'border-brand bg-surface shadow-[0_0_0_3px_rgba(47,91,234,.12)]' : 'border-line bg-surface hover:border-brand-200')}
-                          >
-                            <span className="flex h-6 w-6 flex-none items-center justify-center rounded-md bg-brand-50 text-xs font-bold text-brand-600">{index + 1}</span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block break-words text-sm font-semibold leading-snug text-ink [overflow-wrap:anywhere]">{item.name}</span>
-                              <span className="mt-1 block text-xs text-ink-muted">{item.sourceName} · {item.location}</span>
-                              <span className="mt-2 flex items-center gap-2 text-xs font-semibold text-ok" title="Percentage of distinct query terms found in this passage">
-                                <span className="h-1 w-16 overflow-hidden rounded-full bg-line-soft"><span className="block h-full bg-ok" style={{ width: item.relevance + '%' }} /></span>
-                                {item.relevance}% match
-                              </span>
-                            </span>
-                          </motion.button>
+                  <div className="mt-4">
+                    <h2 className="text-sm font-semibold">Answer from indexed documents</h2>
+                    <p className="mt-1 text-xs text-ink-muted">Extracted evidence from the highest-ranked matching passages.</p>
+                    <ol className="mt-4 flex flex-col gap-3 pl-5 marker:font-semibold marker:text-brand text-[15px] leading-relaxed text-ink-2">
+                      {answerExcerpts.map((excerpt, index) => {
+                        const evidence = revealedAnswer[index]
+                        const sourcePassage = passages[excerpt.passageIndex]
+                        if (!evidence?.text || !sourcePassage) return null
+                        return <li key={excerpt.passageIndex} className="list-decimal pl-1 marker:font-semibold marker:text-brand">
+                          <span>“{evidence.text}{evidence.complete ? '”' : ''}</span>
+                          {evidence.complete && <button type="button" onClick={() => setSelected(sourcePassage)} className={cx('ml-1 inline-flex h-5 min-w-5 -translate-y-0.5 items-center justify-center rounded-md border px-1.5 text-[11px] font-semibold transition-colors', selected === sourcePassage ? 'border-brand bg-brand text-white' : 'border-brand-200 bg-brand-50 text-brand-600 hover:bg-brand-100')} aria-label={`Open citation ${index + 1} from ${sourcePassage.name}`}>{index + 1}</button>}
                         </li>
-                      ))}
-                    </motion.ol>
+                      })}
+                    </ol>
+                    {answerWordCount > 0 && streamedWords < answerWordCount && <motion.span className="ml-1 inline-block h-4 w-[2px] bg-brand" animate={reduceMotion ? undefined : { opacity: [1, 0] }} transition={{ duration: 0.6, repeat: Infinity }} aria-hidden />}
                   </div>
                 </div>
               </div>
+              {answerComplete && citedSources.length > 0 && <motion.div initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease }} className="mt-6 border-t border-line-soft pt-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} className="text-ok" /> Grounded in {citedSources.length} source document{citedSources.length === 1 ? '' : 's'}</p>
+                  {totalMatches > passages.length && <span className="text-xs text-ink-muted">Showing the top {passages.length} passages</span>}
+                </div>
+                <motion.ol variants={listVariants} initial="initial" animate="enter" className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {citedSources.map(({ passage, citationNumber }) => (
+                    <motion.li key={passage.documentId + ':' + citationNumber} variants={fadeUp}>
+                      <motion.button
+                        type="button"
+                        whileHover={reduceMotion ? undefined : { y: -2 }}
+                        whileTap={reduceMotion ? undefined : { scale: 0.99 }}
+                        onClick={() => setSelected(passage)}
+                        className={cx('flex h-full w-full gap-3 rounded-2xl border bg-surface p-4 text-left transition-[border-color,box-shadow]', selected === passage ? 'border-brand shadow-[0_0_0_3px_rgba(47,91,234,.12)]' : 'border-line hover:border-brand-200')}
+                      >
+                        <span className="flex h-6 w-6 flex-none items-center justify-center rounded-md bg-brand-50 text-xs font-bold text-brand-600">{citationNumber}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words text-sm font-semibold leading-snug text-ink [overflow-wrap:anywhere]">{passage.name}</span>
+                          <span className="mt-1 block text-xs text-ink-muted">{passage.sourceName} · {passage.location}</span>
+                          <span className="mt-2 flex items-center gap-2 text-xs font-semibold text-ok" title="Percentage of distinct query terms found in this passage">
+                            <span className="h-1 w-16 overflow-hidden rounded-full bg-line-soft"><motion.span className="block h-full bg-ok" initial={reduceMotion ? false : { width: 0 }} animate={{ width: passage.relevance + '%' }} transition={{ duration: 0.8, ease }} /></span>
+                            {passage.relevance}% match
+                          </span>
+                        </span>
+                      </motion.button>
+                    </motion.li>
+                  ))}
+                </motion.ol>
+              </motion.div>}
+              </>
             )}
           </Card>
 
@@ -332,7 +438,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                   aria-label="Document preview"
                 >
                   <div className="flex items-center justify-between border-b border-line-soft px-5 py-3.5">
-                    <span className="eyebrow">Source {passages.indexOf(selected) + 1} preview</span>
+                    <span className="eyebrow">Source {selectedCitationNumber} preview</span>
                     <button className="icon-btn -mr-2 !h-8 !w-8" onClick={() => setSelected(null)} aria-label="Close preview"><X size={16} /></button>
                   </div>
                   <div className="flex flex-col gap-5 p-5">
@@ -349,10 +455,9 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                       <dt className="text-ink-muted">Indexed</dt><dd>{displayDate(selected.indexed)}</dd>
                       <dt className="text-ink-muted">Folder</dt><dd>{selected.folder || '—'}</dd>
                     </dl>
-                    <div className="rounded-2xl border border-line bg-canvas p-4 text-sm leading-relaxed text-ink-2">
+                    <div className="rounded-2xl border border-line bg-canvas p-4 text-[13px] leading-relaxed text-ink-2">
                       <p className="eyebrow mb-2">Cited passage</p>
-                      <p className="line-clamp-4 break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-                        <span aria-hidden="true">…</span>
+                      <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
                         <motion.mark
                           initial={{ backgroundSize: '0% 100%' }}
                           animate={{ backgroundSize: '100% 100%' }}
@@ -360,14 +465,15 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                           className="rounded bg-gradient-to-r from-brand-100 to-brand-100 bg-no-repeat px-0.5 text-ink"
                           style={{ backgroundColor: 'transparent' }}
                         >
-                          {selected.passage.length > 180 ? selected.passage.slice(0, 180).trimEnd() : selected.passage}
+                          ...{selectedPassagePreview}{selectedPassageHasMore ? '…' : ''}...
                         </motion.mark>
-                        <span aria-hidden="true">…</span>
                       </p>
                     </div>
                     <Link href={'/documents?documentId=' + encodeURIComponent(selected.documentId)} className="btn-primary w-full">Open in Documents <ArrowUpRight size={16} /></Link>
                   </div>
                 </motion.aside>
+              ) : loading ? (
+                <div role="status" aria-label="Loading document preview" className="card hidden flex-col gap-5 p-5 xl:flex"><span className="sr-only">Loading document preview</span><div className="flex items-center gap-3"><Skeleton className="h-12 w-12 rounded-xl" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-4/5" /><Skeleton className="h-2.5 w-3/5" /></span></div><div className="grid grid-cols-[auto_1fr] gap-3"><Skeleton className="h-3 w-16" /><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-16" /><Skeleton className="h-3 w-20" /></div><div className="flex flex-col gap-2 rounded-2xl border border-line p-4"><Skeleton className="h-2.5 w-20" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-4/5" /></div><Skeleton className="h-11 w-full rounded-full" /></div>
               ) : (
                 <motion.div
                   key="empty"

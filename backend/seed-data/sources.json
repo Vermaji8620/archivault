@@ -1,7 +1,7 @@
 [
   {
     "id": "sharepoint",
-    "name": "Microsoft SharePoint",
+    "name": "SharePoint",
     "api": "Microsoft Graph API",
     "description": "Engagement sites, document libraries and team folders across your Microsoft 365 tenant.",
     "status": "connected",
