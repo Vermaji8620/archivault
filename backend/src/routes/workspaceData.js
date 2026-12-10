@@ -182,6 +182,65 @@ router.get('/overview', async (req, res, next) => {
   }
 });
 
+router.get('/source-overview', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const [sourceResult, metricsResult] = await Promise.allSettled([
+      Source.find({ workspaceId })
+        .select('id name api description status isDemo lastSync syncProgress schedule locations path authType -_id')
+        .sort({ key: 1 })
+        .lean(),
+      Document.aggregate([
+        { $match: { workspaceId, status: 'Indexed' } },
+        {
+          $group: {
+            _id: '$source',
+            indexedDocuments: { $sum: 1 },
+            indexedChunks: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $isNumber: '$chunks' }, { $gte: ['$chunks', 0] }, { $eq: [{ $mod: ['$chunks', 1] }, 0] }] },
+                  '$chunks',
+                  0,
+                ],
+              },
+            },
+            incompleteChunkCounts: {
+              $sum: {
+                $cond: [
+                  { $not: [{ $and: [{ $isNumber: '$chunks' }, { $gte: ['$chunks', 0] }, { $eq: [{ $mod: ['$chunks', 1] }, 0] }] }] },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+    if (sourceResult.status === 'rejected') throw sourceResult.reason;
+    const sources = sourceResult.value;
+    const documentMetrics = metricsResult.status === 'fulfilled' ? metricsResult.value : null;
+    const indexedDocumentsBySource = documentMetrics
+      ? Object.fromEntries(documentMetrics.map(({ _id, indexedDocuments }) => [_id, indexedDocuments]))
+      : null;
+    const indexedChunksAreComplete = documentMetrics?.every(({ incompleteChunkCounts }) => incompleteChunkCounts === 0) ?? false;
+
+    return res.json({ data: {
+      sources,
+      indexedDocuments: documentMetrics?.reduce((total, metric) => total + metric.indexedDocuments, 0) ?? null,
+      indexedChunks: documentMetrics && indexedChunksAreComplete
+        ? documentMetrics.reduce((total, metric) => total + metric.indexedChunks, 0)
+        : null,
+      indexedDocumentsBySource,
+      documentMetricsAvailable: documentMetrics !== null,
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/analytics/query-activity', async (req, res, next) => {
   try {
     await connectDatabase();
