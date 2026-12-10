@@ -139,7 +139,7 @@ function bucketedRange(range) {
     };
   });
   const indexFor = (date) => Math.max(0, Math.min(count - 1, Math.floor((date.getTime() - start.getTime()) / width)));
-  return { start, end, buckets, indexFor };
+  return { start, end, width, buckets, indexFor };
 }
 
 router.get('/overview', async (req, res, next) => {
@@ -266,9 +266,42 @@ router.get('/analytics', async (req, res, next) => {
     if (!['7D', '30D', '90D'].includes(range)) return fail(res, 400, 'Choose a supported analytics time range.');
     await connectDatabase();
     const workspaceId = req.user.workspaceId;
-    const { start, buckets, indexFor } = bucketedRange(range);
-    const [ingestions, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents, analyticsSnapshot, accuracyRecord] = await Promise.all([
-      IngestionRecord.find({ workspaceId }).select('documentId statusHistory').lean(),
+    const { start, width, buckets, indexFor } = bucketedRange(range);
+    const bucketIndex = (dateExpression) => ({
+      $max: [0, { $min: [buckets.length - 1, { $floor: { $divide: [{ $subtract: [dateExpression, start] }, width] } }] }],
+    });
+    const [ingestionAnalytics, searches, syncEvents, indexedDocs, indexedCounts, failedCount, sourceRecords, totalSearchEvents, analyticsSnapshot, accuracyRecord] = await Promise.all([
+      IngestionRecord.aggregate([
+        { $match: { workspaceId } },
+        {
+          $facet: {
+            ingestedDocuments: [
+              { $project: { ingestedAt: { $arrayElemAt: ['$statusHistory.changedAt', 0] } } },
+              { $match: { ingestedAt: { $type: 'date', $gte: start } } },
+              { $addFields: { bucket: bucketIndex('$ingestedAt') } },
+              { $group: { _id: '$bucket', count: { $sum: 1 } } },
+            ],
+            statusChanges: [
+              { $project: { documentId: 1, statusHistory: 1 } },
+              { $unwind: '$statusHistory' },
+              { $match: { 'statusHistory.changedAt': { $gte: start }, 'statusHistory.status': { $in: ['Indexed', 'Failed'] } } },
+              { $addFields: { bucket: bucketIndex('$statusHistory.changedAt') } },
+              { $group: { _id: { bucket: '$bucket', status: '$statusHistory.status', documentId: '$documentId' } } },
+              { $group: { _id: { bucket: '$_id.bucket', status: '$_id.status' }, count: { $sum: 1 } } },
+            ],
+            hasIngestionTimestamps: [
+              { $match: { 'statusHistory.changedAt': { $type: 'date' } } },
+              { $limit: 1 },
+              { $count: 'count' },
+            ],
+            hasDocumentIngestionTimestamps: [
+              { $match: { 'statusHistory.0.changedAt': { $type: 'date' } } },
+              { $limit: 1 },
+              { $count: 'count' },
+            ],
+          },
+        },
+      ]),
       SearchEvent.find({ workspaceId, createdAt: { $gte: start } }).select('outcome createdAt').lean(),
       SourceSyncEvent.find({ workspaceId, startedAt: { $gte: start } }).select('status startedAt').lean(),
       Document.find({ workspaceId, status: 'Indexed' }).select('source chunks').lean(),
@@ -280,28 +313,11 @@ router.get('/analytics', async (req, res, next) => {
       modelFor(COLLECTIONS.caseStudy).findOne({ workspaceId }).select('payload').lean(),
     ]);
 
-    const ingestionBuckets = buckets.map(() => ({ Indexed: new Set(), Failed: new Set() }));
-    let hasIngestionTimestamps = false;
-    let hasDocumentIngestionTimestamps = false;
-    for (const record of ingestions) {
-      const firstStatus = record.statusHistory?.[0];
-      const ingestedAt = firstStatus ? new Date(firstStatus.changedAt) : null;
-      if (ingestedAt && !Number.isNaN(ingestedAt.getTime())) {
-        hasDocumentIngestionTimestamps = true;
-        if (ingestedAt >= start) buckets[indexFor(ingestedAt)].docs += 1;
-      }
-      for (const item of record.statusHistory || []) {
-        const changedAt = new Date(item.changedAt);
-        if (Number.isNaN(changedAt.getTime())) continue;
-        hasIngestionTimestamps = true;
-        if (changedAt < start || !['Indexed', 'Failed'].includes(item.status)) continue;
-        ingestionBuckets[indexFor(changedAt)][item.status].add(record.documentId);
-      }
-    }
-    ingestionBuckets.forEach((counts, index) => {
-      buckets[index].Indexed = counts.Indexed.size;
-      buckets[index].Failed = counts.Failed.size;
-    });
+    const ingestionData = ingestionAnalytics[0] || {};
+    for (const { _id, count } of ingestionData.ingestedDocuments || []) buckets[_id].docs = count;
+    for (const { _id, count } of ingestionData.statusChanges || []) buckets[_id.bucket][_id.status] = count;
+    const hasIngestionTimestamps = (ingestionData.hasIngestionTimestamps?.length ?? 0) > 0;
+    const hasDocumentIngestionTimestamps = (ingestionData.hasDocumentIngestionTimestamps?.length ?? 0) > 0;
     for (const search of searches) {
       const bucket = buckets[indexFor(new Date(search.createdAt))];
       bucket.searches += 1;
