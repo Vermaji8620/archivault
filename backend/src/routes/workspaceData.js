@@ -381,30 +381,100 @@ function publicInvitation(invitation) {
   };
 }
 
+async function getWorkspaceMembers(workspaceId) {
+  const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
+  const [users, invitations, storedMembers] = await Promise.all([
+    User.find({ workspaceId, isActive: true }).select('_id name email role team lastLoginAt').sort({ name: 1 }).lean(),
+    WorkspaceInvitation.find({ workspaceId, status: 'pending' }).sort({ createdAt: 1 }).lean(),
+    TeamMemberRecord.find({ workspaceId }).sort({ key: 1 }).lean(),
+  ]);
+  const membersByEmail = new Map();
+  for (const record of storedMembers) {
+    const member = publicStoredTeamMember(record);
+    if (!member.name || !member.email || !['Active', 'Invited'].includes(member.status)) continue;
+    membersByEmail.set(member.email, member);
+  }
+  for (const user of users) {
+    const member = publicMember(user);
+    membersByEmail.set(member.email.toLowerCase(), member);
+  }
+  for (const invitation of invitations) {
+    const member = publicInvitation(invitation);
+    membersByEmail.set(member.email.toLowerCase(), member);
+  }
+  return [...membersByEmail.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+async function getWorkspaceActivity(workspaceId) {
+  const [searches, syncs, ingestions] = await Promise.all([
+    SearchEvent.find({ workspaceId }).sort({ createdAt: -1 }).limit(30).select('userId query createdAt').lean(),
+    SourceSyncEvent.find({ workspaceId }).sort({ startedAt: -1 }).limit(30).select('sourceId status startedAt completedAt').lean(),
+    IngestionRecord.find({ workspaceId }).sort({ updatedAt: -1 }).limit(30).select('documentId statusHistory').lean(),
+  ]);
+  const userIds = [...new Set(searches.map((event) => String(event.userId)).filter((id) => mongoose.isValidObjectId(id)))];
+  const documentIds = [...new Set(ingestions.map((record) => record.documentId))];
+  const sourceIds = [...new Set(syncs.map((event) => event.sourceId))];
+  const [users, documents, sources] = await Promise.all([
+    userIds.length ? User.find({ _id: { $in: userIds } }).select('_id name').lean() : [],
+    documentIds.length ? Document.find({ workspaceId, id: { $in: documentIds } }).select('id name').lean() : [],
+    sourceIds.length ? Source.find({ workspaceId, id: { $in: sourceIds } }).select('id name').lean() : [],
+  ]);
+  const userNames = new Map(users.map((user) => [String(user._id), user.name]));
+  const documentNames = new Map(documents.map((document) => [document.id, document.name]));
+  const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
+  const events = [];
+  for (const event of searches) events.push({
+    kind: 'search', who: userNames.get(String(event.userId)) || 'Workspace member',
+    what: `searched “${event.query}”`, createdAt: event.createdAt,
+  });
+  for (const event of syncs) events.push({
+    kind: 'sync', who: 'Source service',
+    what: `${sourceNames.get(event.sourceId) || event.sourceId} sync ${event.status}`,
+    createdAt: event.completedAt || event.startedAt,
+  });
+  for (const record of ingestions) {
+    for (const item of record.statusHistory || []) {
+      if (!['Indexed', 'Failed'].includes(item.status)) continue;
+      events.push({
+        kind: 'upload', who: 'Document processing',
+        what: `${item.status.toLowerCase()} “${documentNames.get(record.documentId) || record.documentId}”`,
+        createdAt: item.changedAt,
+      });
+    }
+  }
+  events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const data = events.slice(0, 12);
+  return { data, count: Math.min(events.length, 12) };
+}
+
+router.get('/team-page', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const Workspace = modelFor(COLLECTIONS.workspace);
+    const [members, workspace, activity, sources] = await Promise.all([
+      getWorkspaceMembers(workspaceId),
+      Workspace.findOne({ key: workspaceId }).select('name plan region created -_id').lean(),
+      getWorkspaceActivity(workspaceId),
+      Source.find({ workspaceId }).select('id name status -_id').sort({ key: 1 }).lean(),
+    ]);
+    if (!workspace) return fail(res, 404, 'Workspace not found.');
+    return res.json({ data: {
+      members,
+      currentUserId: req.user.id,
+      workspace,
+      activity: activity.data,
+      sources,
+    } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/team', async (req, res, next) => {
   try {
     await connectDatabase();
-    const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
-    const [users, invitations, storedMembers] = await Promise.all([
-      User.find({ workspaceId: req.user.workspaceId, isActive: true }).select('_id name email role team lastLoginAt').sort({ name: 1 }).lean(),
-      WorkspaceInvitation.find({ workspaceId: req.user.workspaceId, status: 'pending' }).sort({ createdAt: 1 }).lean(),
-      TeamMemberRecord.find({ workspaceId: req.user.workspaceId }).sort({ key: 1 }).lean(),
-    ]);
-    const membersByEmail = new Map();
-    for (const record of storedMembers) {
-      const member = publicStoredTeamMember(record);
-      if (!member.name || !member.email || !['Active', 'Invited'].includes(member.status)) continue;
-      membersByEmail.set(member.email, member);
-    }
-    for (const user of users) {
-      const member = publicMember(user);
-      membersByEmail.set(member.email.toLowerCase(), member);
-    }
-    for (const invitation of invitations) {
-      const member = publicInvitation(invitation);
-      membersByEmail.set(member.email.toLowerCase(), member);
-    }
-    const data = [...membersByEmail.values()].sort((left, right) => left.name.localeCompare(right.name));
+    const data = await getWorkspaceMembers(req.user.workspaceId);
     return res.json({ data, count: data.length });
   } catch (error) {
     return next(error);
@@ -526,45 +596,8 @@ router.delete('/team/:id', async (req, res, next) => {
 router.get('/activity', async (req, res, next) => {
   try {
     await connectDatabase();
-    const workspaceId = req.user.workspaceId;
-    const [searches, syncs, ingestions] = await Promise.all([
-      SearchEvent.find({ workspaceId }).sort({ createdAt: -1 }).limit(30).select('userId query createdAt').lean(),
-      SourceSyncEvent.find({ workspaceId }).sort({ startedAt: -1 }).limit(30).select('sourceId status startedAt completedAt').lean(),
-      IngestionRecord.find({ workspaceId }).sort({ updatedAt: -1 }).limit(30).select('documentId statusHistory').lean(),
-    ]);
-    const userIds = [...new Set(searches.map((event) => String(event.userId)).filter((id) => mongoose.isValidObjectId(id)))];
-    const documentIds = [...new Set(ingestions.map((record) => record.documentId))];
-    const sourceIds = [...new Set(syncs.map((event) => event.sourceId))];
-    const [users, documents, sources] = await Promise.all([
-      userIds.length ? User.find({ _id: { $in: userIds } }).select('_id name').lean() : [],
-      documentIds.length ? Document.find({ workspaceId, id: { $in: documentIds } }).select('id name').lean() : [],
-      sourceIds.length ? Source.find({ workspaceId, id: { $in: sourceIds } }).select('id name').lean() : [],
-    ]);
-    const userNames = new Map(users.map((user) => [String(user._id), user.name]));
-    const documentNames = new Map(documents.map((document) => [document.id, document.name]));
-    const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
-    const events = [];
-    for (const event of searches) events.push({
-      kind: 'search', who: userNames.get(String(event.userId)) || 'Workspace member',
-      what: `searched “${event.query}”`, createdAt: event.createdAt,
-    });
-    for (const event of syncs) events.push({
-      kind: 'sync', who: 'Source service',
-      what: `${sourceNames.get(event.sourceId) || event.sourceId} sync ${event.status}`,
-      createdAt: event.completedAt || event.startedAt,
-    });
-    for (const record of ingestions) {
-      for (const item of record.statusHistory || []) {
-        if (!['Indexed', 'Failed'].includes(item.status)) continue;
-        events.push({
-          kind: 'upload', who: 'Document processing',
-          what: `${item.status.toLowerCase()} “${documentNames.get(record.documentId) || record.documentId}”`,
-          createdAt: item.changedAt,
-        });
-      }
-    }
-    events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return res.json({ data: events.slice(0, 12), count: Math.min(events.length, 12) });
+    const result = await getWorkspaceActivity(req.user.workspaceId);
+    return res.json(result);
   } catch (error) {
     return next(error);
   }
