@@ -70,7 +70,7 @@ function DocumentListSkeleton() {
     <div role="status" aria-label="Loading documents" className="overflow-x-auto rounded-2xl border border-line-soft">
       <span className="sr-only">Loading documents</span>
       <table aria-hidden="true" className="w-full min-w-[50rem] table-fixed border-collapse text-sm">
-        <thead><tr className="bg-canvas/70 text-left text-xs text-ink-muted"><th className="px-4 py-3">Document Name</th><th className="w-[6.25rem] px-4 py-3">File Type</th><th className="w-[8.5rem] px-4 py-3">Data Source</th><th className="w-[7.75rem] px-4 py-3">Date Indexed</th><th className="w-[9.5rem] px-4 py-3">Processing Status</th><th className="w-[9.5rem] px-4 py-3 text-right">Actions</th></tr></thead>
+        <thead><tr className="bg-canvas/70 text-left text-xs text-ink-muted"><th className="px-4 py-3">Document Name</th><th className="w-[6.25rem] px-4 py-3">File Type</th><th className="w-[11rem] px-4 py-3">Data Source</th><th className="w-[7.75rem] px-4 py-3">Date Indexed</th><th className="w-[9.5rem] px-4 py-3">Processing Status</th><th className="w-[9.5rem] px-4 py-3 text-right">Actions</th></tr></thead>
         <tbody>{[0, 1, 2, 3, 4].map((row) => <tr key={row} className="border-t border-line-soft"><td className="px-4 py-3"><div className="flex items-center gap-3"><Skeleton className="h-10 w-10 flex-none rounded-xl" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-3/5" /><Skeleton className="h-2.5 w-2/5" /></span></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-10" /></td><td className="px-4 py-3"><div className="flex items-center gap-2"><Skeleton className="h-7 w-7 rounded-full" /><Skeleton className="h-3 w-20" /></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-20" /></td><td className="px-4 py-3"><Skeleton className="h-6 w-24 rounded-full" /></td><td className="px-4 py-3"><div className="flex justify-end gap-1"><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /></div></td></tr>)}</tbody>
       </table>
     </div>
@@ -379,7 +379,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
                     <tr className="bg-canvas/70 text-left text-xs text-ink-muted">
                       <SortHead k="name">Document Name</SortHead>
                       <SortHead k="type" className="w-[6.25rem]">File Type</SortHead>
-                      <SortHead k="source" className="w-[8.5rem]">Data Source</SortHead>
+                      <SortHead k="source" className="w-[11rem]">Data Source</SortHead>
                       <SortHead k="indexed" className="w-[7.75rem]">Date Indexed</SortHead>
                       <SortHead k="status" className="w-[9.5rem]">Processing Status</SortHead>
                       <th className="w-[9.5rem] px-4 py-3 text-right font-semibold">Actions</th>
@@ -402,7 +402,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
                           <td className="px-4 py-3">
                             <span className="flex items-center gap-2 text-ink-2">
                               <SourceIcon id={d.source} size={26} />
-                              <span className="min-w-0 break-words">{sourceLabel(d.source, sourcesById)}</span>
+                              <span className="whitespace-nowrap">{d.source === 'upload' ? <>Workspace<br />Upload</> : sourceLabel(d.source, sourcesById)}</span>
                             </span>
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-ink-2">{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</td>

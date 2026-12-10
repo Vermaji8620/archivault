@@ -318,6 +318,21 @@ function publicMember(user) {
   };
 }
 
+function publicStoredTeamMember(record) {
+  const member = record.payload || {};
+  const storedRole = typeof member.role === 'string' ? member.role.trim().toLowerCase() : '';
+  const status = typeof member.status === 'string' ? member.status.trim().toLowerCase() : '';
+  return {
+    id: String(member.id || record.key),
+    name: typeof member.name === 'string' ? member.name : '',
+    email: typeof member.email === 'string' ? member.email.trim().toLowerCase() : '',
+    role: normalizeUserRole(storedRole) || 'viewer',
+    team: typeof member.team === 'string' && member.team.trim() ? member.team.trim() : '—',
+    status: status === 'invited' ? 'Invited' : status === 'active' ? 'Active' : 'Removed',
+    last: typeof member.last === 'string' ? member.last : null,
+  };
+}
+
 function publicInvitation(invitation) {
   const name = invitation.email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
   return {
@@ -329,11 +344,27 @@ function publicInvitation(invitation) {
 router.get('/team', async (req, res, next) => {
   try {
     await connectDatabase();
-    const [users, invitations] = await Promise.all([
+    const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
+    const [users, invitations, storedMembers] = await Promise.all([
       User.find({ workspaceId: req.user.workspaceId, isActive: true }).select('_id name email role team lastLoginAt').sort({ name: 1 }).lean(),
       WorkspaceInvitation.find({ workspaceId: req.user.workspaceId, status: 'pending' }).sort({ createdAt: 1 }).lean(),
+      TeamMemberRecord.find({ workspaceId: req.user.workspaceId }).sort({ key: 1 }).lean(),
     ]);
-    const data = [...users.map(publicMember), ...invitations.map(publicInvitation)];
+    const membersByEmail = new Map();
+    for (const record of storedMembers) {
+      const member = publicStoredTeamMember(record);
+      if (!member.name || !member.email || !['Active', 'Invited'].includes(member.status)) continue;
+      membersByEmail.set(member.email, member);
+    }
+    for (const user of users) {
+      const member = publicMember(user);
+      membersByEmail.set(member.email.toLowerCase(), member);
+    }
+    for (const invitation of invitations) {
+      const member = publicInvitation(invitation);
+      membersByEmail.set(member.email.toLowerCase(), member);
+    }
+    const data = [...membersByEmail.values()].sort((left, right) => left.name.localeCompare(right.name));
     return res.json({ data, count: data.length });
   } catch (error) {
     return next(error);
@@ -404,8 +435,17 @@ router.patch('/team/:id', async (req, res, next) => {
   try {
     const role = normalizeUserRole(req.body?.role);
     if (!role || !USER_ROLES.includes(role)) return fail(res, 400, 'Choose a supported role label.');
-    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Team member not found.');
     await connectDatabase();
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
+      const record = await TeamMemberRecord.findOne({ workspaceId: req.user.workspaceId, key: req.params.id });
+      const memberStatus = typeof record?.payload?.status === 'string' ? record.payload.status.toLowerCase() : '';
+      if (!record || !['active', 'invited'].includes(memberStatus)) return fail(res, 404, 'Team member not found.');
+      const roleLabel = { admin: 'Admin', editor: 'Editor', viewer: 'Viewer' }[role];
+      record.payload = { ...record.payload, role: roleLabel };
+      await record.save();
+      return res.json({ data: publicStoredTeamMember(record.toObject()) });
+    }
     const user = await User.findOneAndUpdate(
       { _id: req.params.id, workspaceId: req.user.workspaceId, isActive: true },
       { $set: { role } },
@@ -420,8 +460,16 @@ router.patch('/team/:id', async (req, res, next) => {
 
 router.delete('/team/:id', async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) return fail(res, 404, 'Team member not found.');
     await connectDatabase();
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      const TeamMemberRecord = modelFor(COLLECTIONS.teamMembers);
+      const record = await TeamMemberRecord.findOne({ workspaceId: req.user.workspaceId, key: req.params.id });
+      const memberStatus = typeof record?.payload?.status === 'string' ? record.payload.status.toLowerCase() : '';
+      if (!record || !['active', 'invited'].includes(memberStatus)) return fail(res, 404, 'Team member not found.');
+      record.payload = { ...record.payload, status: 'Removed' };
+      await record.save();
+      return res.json({ data: publicStoredTeamMember(record.toObject()) });
+    }
     const user = await User.findOneAndUpdate(
       { _id: req.params.id, workspaceId: req.user.workspaceId, isActive: true },
       { $set: { isActive: false } },

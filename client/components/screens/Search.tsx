@@ -465,7 +465,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                           className="rounded bg-gradient-to-r from-brand-100 to-brand-100 bg-no-repeat px-0.5 text-ink"
                           style={{ backgroundColor: 'transparent' }}
                         >
-                          {selectedPassagePreview}{selectedPassageHasMore ? '…' : ''}
+                          ...{selectedPassagePreview}{selectedPassageHasMore ? '…' : ''}...
                         </motion.mark>
                       </p>
                     </div>

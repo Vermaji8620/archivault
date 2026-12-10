@@ -23,7 +23,6 @@ interface Src {
   status: Status
   demo?: boolean
   last: string
-  docs: number
   progress: number
   schedule: string
   locations: string[]
@@ -39,7 +38,6 @@ interface SourceRecord {
   status?: Exclude<Status, 'connecting'> | null
   isDemo?: boolean | null
   lastSync?: string | null
-  documentCount?: number | null
   syncProgress?: number | null
   schedule?: string | null
   locations?: string[] | null
@@ -59,7 +57,6 @@ function normalizeSource(source: SourceRecord): Src {
     status: source.status ?? 'disconnected',
     demo: source.isDemo ?? false,
     last: source.lastSync ? formatLastSync(source.lastSync) : 'Never',
-    docs: source.documentCount ?? 0,
     progress: source.syncProgress ?? 0,
     schedule: source.schedule ?? 'Weekly',
     locations: source.locations ?? [],
@@ -288,6 +285,10 @@ export default function Sources() {
   const indexedDocumentCount = documents === null
     ? null
     : documents.filter((document) => document.status === 'Indexed').length
+  const indexedDocumentCountsBySource = documents?.reduce((counts, document) => {
+    if (document.status === 'Indexed') counts.set(document.source, (counts.get(document.source) ?? 0) + 1)
+    return counts
+  }, new Map<string, number>()) ?? null
   const indexedChunkTotal = documents === null ? null : getIndexedChunkTotal(documents)
   const canConnectFileServer = sources.some((s) => s.id === 'fileserver' && s.status === 'disconnected')
 
@@ -341,7 +342,7 @@ export default function Sources() {
 
               <dl className="grid grid-cols-2 gap-4 rounded-2xl border border-line-soft bg-canvas/70 p-4">
                 <div><dt className="text-xs text-ink-muted">Last synchronization</dt><dd className="mt-1 text-sm font-semibold">{s.last}</dd></div>
-                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{s.docs ? s.docs.toLocaleString('en-US') : '—'}</dd></div>
+                <div><dt className="text-xs text-ink-muted">Indexed documents</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{indexedDocumentCountsBySource === null ? '—' : (indexedDocumentCountsBySource.get(s.id) ?? 0).toLocaleString('en-US')}</dd></div>
                 <div className="col-span-2">
                   <dt className="flex justify-between text-xs text-ink-muted"><span>Sync progress</span><span className="tabular-nums">{live ? Math.round(s.progress) + '%' : '—'}</span></dt>
                   <dd className="mt-2"><Progress value={live ? s.progress : 0} tone={s.status === 'connected' ? 'ok' : 'brand'} /></dd>

@@ -171,7 +171,7 @@
       "integrationSources": [
         {
           "id": "sharepoint",
-          "name": "Microsoft SharePoint",
+          "name": "SharePoint",
           "status": "Connected"
         },
         {

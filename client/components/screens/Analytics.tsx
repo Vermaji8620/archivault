@@ -26,7 +26,6 @@ type AnalyticsData = {
     completedSyncRuns: number
     medianRetrievalTime: number
     answerAccuracy: number | null
-    answerChunks: string | null
   }
   documentIngestion: { label: string; docs: number }[]
   ingestion: { label: string; Indexed: number; Failed: number }[]
@@ -90,6 +89,12 @@ export default function Analytics() {
   const chunkNote = loading ? 'In the selected period · loading chunk totals' : data?.availability.indexedChunks
     ? `In the selected period · ${data.summary.indexedChunks?.toLocaleString()} chunks overall`
     : 'In the selected period · chunks overall unavailable'
+  const footerAccuracy = data?.summary.answerAccuracy === null || data?.summary.answerAccuracy === undefined
+    ? '—'
+    : `${data.summary.answerAccuracy}%`
+  const footerIndexedChunks = data?.availability.indexedChunks && data.summary.indexedChunks !== null
+    ? data.summary.indexedChunks.toLocaleString('en-US')
+    : 'Unavailable'
 
   return (
     <div className="flex flex-col gap-6">
@@ -175,7 +180,7 @@ export default function Analytics() {
       </div>
 
       <Section>
-        <p className="text-xs leading-relaxed text-ink-muted">The {data?.summary.answerAccuracy === null || data?.summary.answerAccuracy === undefined ? '—' : `${data.summary.answerAccuracy}%`} answer accuracy and {data?.summary.answerChunks ?? '—'} document chunks come from the ArchiVault case study.</p>
+        <p className="text-xs leading-relaxed text-ink-muted">The {footerAccuracy} answer accuracy is from the ArchiVault. This workspace has {footerIndexedChunks} indexed document chunks.</p>
       </Section>
     </div>
   )
