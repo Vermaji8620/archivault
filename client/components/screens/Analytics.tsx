@@ -63,6 +63,10 @@ function Unavailable({ detail, height = 240 }: { detail: string; height?: number
   return <div className="flex items-center justify-center rounded-2xl border border-dashed border-line px-5 text-center text-sm text-ink-muted" style={{ minHeight: height }}>Unavailable: {detail}</div>
 }
 
+function sourceDisplayLabel(name: string) {
+  return name.toLowerCase() === 'microsoft sharepoint' ? 'SharePoint' : name
+}
+
 export default function Analytics() {
   const [range, setRange] = useState<Range>('30D')
   const [data, setData] = useState<AnalyticsData | null>(null)
@@ -139,8 +143,8 @@ export default function Analytics() {
           <CardHeader title="Source-wise distribution" subtitle="Share of indexed documents" />
           {loading ? <><DonutSkeleton size={150} /><div className="flex flex-col gap-2 px-3">{[0, 1, 2].map((item) => <div key={item} className="flex items-center justify-between"><Skeleton className="h-3 w-28" /><Skeleton className="h-3 w-10" /></div>)}</div></> : data?.availability.sources && selectedSource ? (
             <>
-              <Donut data={data.sourceDistribution} center={`${selectedSource.value}%`} centerSub={selectedSource.name} height={180} />
-              <Legend items={data.sourceDistribution.map((source) => ({ name: source.name, value: `${source.value}%`, tone: source.tone }))} />
+              <Donut data={data.sourceDistribution} center={`${selectedSource.value}%`} centerSub={sourceDisplayLabel(selectedSource.name)} height={180} />
+              <Legend items={data.sourceDistribution.map((source) => ({ name: sourceDisplayLabel(source.name), value: `${source.value}%`, tone: source.tone }))} />
             </>
           ) : <Unavailable detail="there are no indexed documents to calculate a source share." height={180} />}
         </Card>

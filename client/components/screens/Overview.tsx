@@ -284,7 +284,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Card className="flex flex-col gap-5 p-6 xl:col-span-2">
           <CardHeader
-            title="Document indexing activity"
+            title="Document ingestion activity"
             subtitle="Documents ingested per period"
             right={<Segmented label="Time range" options={RANGES} value={range} onChange={setRange} size="sm" />}
           />

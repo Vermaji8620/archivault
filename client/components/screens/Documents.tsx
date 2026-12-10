@@ -69,8 +69,8 @@ function DocumentListSkeleton() {
   return (
     <div role="status" aria-label="Loading documents" className="overflow-x-auto rounded-2xl border border-line-soft">
       <span className="sr-only">Loading documents</span>
-      <table aria-hidden="true" className="w-full min-w-[50rem] table-fixed border-collapse text-sm">
-        <thead><tr className="bg-canvas/70 text-left text-xs text-ink-muted"><th className="px-4 py-3">Document Name</th><th className="w-[6.25rem] px-4 py-3">File Type</th><th className="w-[11rem] px-4 py-3">Data Source</th><th className="w-[7.75rem] px-4 py-3">Date Indexed</th><th className="w-[9.5rem] px-4 py-3">Processing Status</th><th className="w-[9.5rem] px-4 py-3 text-right">Actions</th></tr></thead>
+      <table aria-hidden="true" className="w-full min-w-[860px] border-collapse text-sm">
+        <thead><tr className="bg-canvas/70 text-left text-xs text-ink-muted"><th className="px-4 py-3">Document Name</th><th className="px-4 py-3">File Type</th><th className="px-4 py-3">Data Source</th><th className="px-4 py-3">Date Indexed</th><th className="px-4 py-3">Processing Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
         <tbody>{[0, 1, 2, 3, 4].map((row) => <tr key={row} className="border-t border-line-soft"><td className="px-4 py-3"><div className="flex items-center gap-3"><Skeleton className="h-10 w-10 flex-none rounded-xl" /><span className="flex flex-1 flex-col gap-2"><Skeleton className="h-3 w-3/5" /><Skeleton className="h-2.5 w-2/5" /></span></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-10" /></td><td className="px-4 py-3"><div className="flex items-center gap-2"><Skeleton className="h-7 w-7 rounded-full" /><Skeleton className="h-3 w-20" /></div></td><td className="px-4 py-3"><Skeleton className="h-3 w-20" /></td><td className="px-4 py-3"><Skeleton className="h-6 w-24 rounded-full" /></td><td className="px-4 py-3"><div className="flex justify-end gap-1"><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /><Skeleton className="h-9 w-9 rounded-full" /></div></td></tr>)}</tbody>
       </table>
     </div>
@@ -374,15 +374,15 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
               <EmptyState icon={<Search size={22} />} title="No documents match" body="Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead." action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
             ) : view === 'list' ? (
               <div className="overflow-x-auto rounded-2xl border border-line-soft">
-                <table className="w-full min-w-[50rem] table-fixed border-collapse text-sm">
+                <table className="w-full min-w-[860px] border-collapse text-sm">
                   <thead>
                     <tr className="bg-canvas/70 text-left text-xs text-ink-muted">
                       <SortHead k="name">Document Name</SortHead>
-                      <SortHead k="type" className="w-[6.25rem]">File Type</SortHead>
-                      <SortHead k="source" className="w-[11rem]">Data Source</SortHead>
-                      <SortHead k="indexed" className="w-[7.75rem]">Date Indexed</SortHead>
-                      <SortHead k="status" className="w-[9.5rem]">Processing Status</SortHead>
-                      <th className="w-[9.5rem] px-4 py-3 text-right font-semibold">Actions</th>
+                      <SortHead k="type">File Type</SortHead>
+                      <SortHead k="source">Data Source</SortHead>
+                      <SortHead k="indexed">Date Indexed</SortHead>
+                      <SortHead k="status">Processing Status</SortHead>
+                      <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Actions</th>
                     </tr>
                   </thead>
                   <motion.tbody variants={listVariants} initial="initial" animate="enter">
@@ -407,8 +407,8 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-ink-2">{d.status === 'Indexed' && d.indexed ? formatDate(d.indexed) : 'Not indexed'}</td>
                           <td className="px-4 py-3"><StatusBadge status={d.status} /></td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-wrap justify-end">
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <div className="flex flex-nowrap justify-end">
                               <button className="icon-btn" onClick={() => setPreview(d)} aria-label={`Preview ${d.name}`}><Eye size={16} /></button>
                               <Link className="icon-btn" href="/search" aria-label={`Ask about ${d.name}`}><Sparkles size={16} /></Link>
                               {d.status === 'Failed' && d.hasStoredFile && <button className="icon-btn" disabled={retryBusyIds.has(d.id)} onClick={() => void retryDocument(d)} aria-label={`Retry ${d.name}`} title="Retry upload"><RefreshCw size={16} /></button>}
