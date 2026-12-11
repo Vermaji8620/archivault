@@ -609,8 +609,47 @@ app.post('/api/ingestion', (req, res, next) => {
   });
 });
 
+async function assignDocumentToFolderAndCollection(document, collection, folder) {
+  const previousFolder = document.folder;
+  const previousDocumentIds = Array.isArray(collection.payload?.documentIds) ? collection.payload.documentIds : [];
+  const wasMember = previousDocumentIds.includes(document.id);
+  try {
+    if (document.folder !== folder) {
+      document.folder = folder;
+      await document.save();
+    }
+    if (!wasMember) {
+      const documentIds = [...new Set([...previousDocumentIds, document.id])];
+      collection.payload = { ...(collection.payload || {}), documentIds, count: documentIds.length };
+      await collection.save();
+    } else if (collection.payload?.count !== previousDocumentIds.length) {
+      collection.payload = { ...(collection.payload || {}), documentIds: previousDocumentIds, count: previousDocumentIds.length };
+      await collection.save();
+    }
+  } catch (error) {
+    if (document.folder !== previousFolder) {
+      try { document.folder = previousFolder; await document.save(); } catch { /* retain the original error */ }
+    }
+    if (!wasMember) {
+      try {
+        const Collection = modelFor(COLLECTIONS.documentCollections);
+        const currentCollection = await Collection.findOne({ workspaceId: collection.workspaceId, key: collection.key });
+        if (currentCollection) {
+          const documentIds = (Array.isArray(currentCollection.payload?.documentIds) ? currentCollection.payload.documentIds : []).filter((id) => id !== document.id);
+          currentCollection.payload = { ...(currentCollection.payload || {}), documentIds, count: documentIds.length };
+          await currentCollection.save();
+        }
+      } catch { /* retain the original error */ }
+    }
+    throw error;
+  }
+}
+
 async function createIngestion(req, res, next) {
   let storedFileId;
+  let createdDocumentId;
+  let createdIngestionKey;
+  let assignedCollectionKey;
   try {
     await connectDatabase();
     const file = req.file;
@@ -618,31 +657,48 @@ async function createIngestion(req, res, next) {
     const name = originalName.replace(/\.[^.]+$/, '').trim();
     const type = originalName.split('.').pop()?.toUpperCase() || '';
     const folder = typeof req.body?.folder === 'string' && req.body.folder.trim() ? req.body.folder.trim() : 'Engagements';
+    const collectionKey = typeof req.body?.collection === 'string' ? req.body.collection.trim() : '';
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : '';
     if (!file) return res.status(400).json({ error: 'Choose a file to upload.' });
     if (!name || name.length > 180) return res.status(400).json({ error: 'A document name up to 180 characters is required.' });
     if (!DOCUMENT_TYPES.includes(type)) return res.status(400).json({ error: 'This file type is not supported.' });
     if (folder.length > 120) return res.status(400).json({ error: 'Folder names must be 120 characters or fewer.' });
+    if (!collectionKey || collectionKey.length > 120) return res.status(400).json({ error: 'Choose a valid collection.' });
     if (idempotencyKey.length > 120) return res.status(400).json({ error: 'The upload request key is invalid.' });
     if (type === 'TXT' && file.size > MAX_INGESTION_TEXT_BYTES) return res.status(400).json({ error: 'Text files must be 128 KB or smaller.' });
 
     const workspaceId = req.user.workspaceId;
+    const Folder = modelFor(COLLECTIONS.folders);
+    const Collection = modelFor(COLLECTIONS.documentCollections);
+    const [folderRecord, collectionRecord] = await Promise.all([
+      Folder.findOne({ workspaceId, 'payload.name': folder }),
+      Collection.findOne({ workspaceId, key: collectionKey }),
+    ]);
+    if (!folderRecord) return res.status(400).json({ error: 'The selected folder does not exist in this workspace.' });
+    if (!collectionRecord) return res.status(400).json({ error: 'The selected collection does not exist in this workspace.' });
     const contentHash = createHash('sha256').update(file.buffer).digest('hex');
     if (idempotencyKey) {
       const prior = await IngestionRecord.findOne({ workspaceId, idempotencyKey });
       if (prior) {
         if (prior.contentHash && prior.contentHash !== contentHash) return res.status(409).json({ error: 'This upload request key was already used for a different file.' });
         const priorDocument = await Document.findOne({ workspaceId, key: prior.documentId });
-        if (priorDocument) return res.status(200).json({ data: { document: publicStructuredRecord(priorDocument.toObject()), ingestion: publicStructuredRecord(prior.toObject(), true), duplicate: true } });
+        if (priorDocument) {
+          if (priorDocument.status === 'Failed') return res.status(422).json({ error: prior.error || priorDocument.excerpt || 'This file previously failed indexing.' });
+          await assignDocumentToFolderAndCollection(priorDocument, collectionRecord, folder);
+          return res.status(200).json({ data: { document: publicStructuredRecord(priorDocument.toObject()), ingestion: publicStructuredRecord(prior.toObject(), true), duplicate: true } });
+        }
       }
     }
     const duplicate = await Document.findOne({ workspaceId, contentHash });
     if (duplicate) {
+      if (duplicate.status === 'Failed') return res.status(422).json({ error: duplicate.excerpt || 'This file previously failed indexing.' });
+      await assignDocumentToFolderAndCollection(duplicate, collectionRecord, folder);
       const prior = await IngestionRecord.findOne({ workspaceId, documentId: duplicate.id }).sort({ updatedAt: -1 });
       return res.status(200).json({ data: { document: publicStructuredRecord(duplicate.toObject()), ingestion: prior ? publicStructuredRecord(prior.toObject(), true) : null, duplicate: true } });
     }
 
     const id = `upload-${randomUUID()}`;
+    createdDocumentId = id;
     storedFileId = await storeFile(file.buffer, originalName, { workspaceId, contentHash, mimeType: file.mimetype, type });
     const document = await Document.create({
       workspaceId, key: id, id, name, type, source: 'upload', folder, indexed: null,
@@ -652,29 +708,57 @@ async function createIngestion(req, res, next) {
     });
     let ingestion;
     try {
+      createdIngestionKey = `ingest-${id}`;
       const now = new Date();
       ingestion = await IngestionRecord.create({
-        workspaceId, key: `ingest-${id}`, documentId: id, sourceId: 'upload',
+        workspaceId, key: createdIngestionKey, documentId: id, sourceId: 'upload',
         status: 'Queued', updatedAt: now.toISOString(), pages: null, chunks: 0,
         attempt: 1, idempotencyKey: idempotencyKey || null, contentHash,
         statusHistory: [{ status: 'Queued', changedAt: now, error: null }],
       });
-    } catch (error) {
-      await Document.deleteOne({ workspaceId, key: id });
-      await fileBucket().delete(new mongoose.Types.ObjectId(storedFileId));
-      storedFileId = null;
-      throw error;
-    }
+    } catch (error) { throw error; }
     await processIngestion(document, ingestion, file.buffer);
+    if (ingestion.status === 'Failed') {
+      const ingestionError = new Error(ingestion.error || 'The file could not be indexed.');
+      ingestionError.statusCode = 422;
+      throw ingestionError;
+    }
+    assignedCollectionKey = collectionRecord.key;
+    await assignDocumentToFolderAndCollection(document, collectionRecord, folder);
     return res.status(201).json({ data: { document: publicStructuredRecord(document.toObject()), ingestion: publicStructuredRecord(ingestion.toObject(), true), duplicate: false } });
   } catch (error) {
+    if (assignedCollectionKey) {
+      try {
+        const Collection = modelFor(COLLECTIONS.documentCollections);
+        const collection = await Collection.findOne({ workspaceId: req.user.workspaceId, key: assignedCollectionKey });
+        if (collection) {
+          const documentIds = (Array.isArray(collection.payload?.documentIds) ? collection.payload.documentIds : []).filter((id) => id !== createdDocumentId);
+          collection.payload = { ...(collection.payload || {}), documentIds, count: documentIds.length };
+          await collection.save();
+        }
+      } catch { /* retain the original error */ }
+    }
+    if (createdIngestionKey) {
+      try { await IngestionRecord.deleteOne({ workspaceId: req.user.workspaceId, key: createdIngestionKey }); } catch { /* retain the original error */ }
+    }
+    if (createdDocumentId) {
+      try { await Document.deleteOne({ workspaceId: req.user.workspaceId, key: createdDocumentId }); } catch { /* retain the original error */ }
+    }
     if (storedFileId) {
       try { await fileBucket().delete(new mongoose.Types.ObjectId(storedFileId)); } catch { /* retain the original error */ }
     }
     if (error?.code === 11000 && req.file) {
       const hash = createHash('sha256').update(req.file.buffer).digest('hex');
       const duplicate = await Document.findOne({ workspaceId: req.user.workspaceId, contentHash: hash });
-      if (duplicate) return res.status(200).json({ data: { document: publicStructuredRecord(duplicate.toObject()), ingestion: null, duplicate: true } });
+      if (duplicate && duplicate.status !== 'Failed') {
+        try {
+          const Collection = modelFor(COLLECTIONS.documentCollections);
+          const collection = await Collection.findOne({ workspaceId: req.user.workspaceId, key: req.body?.collection });
+          if (!collection) return res.status(400).json({ error: 'The selected collection no longer exists in this workspace.' });
+          await assignDocumentToFolderAndCollection(duplicate, collection, typeof req.body?.folder === 'string' ? req.body.folder.trim() : 'Engagements');
+          return res.status(200).json({ data: { document: publicStructuredRecord(duplicate.toObject()), ingestion: null, duplicate: true } });
+        } catch (assignmentError) { return next(assignmentError); }
+      }
     }
     return next(error);
   }

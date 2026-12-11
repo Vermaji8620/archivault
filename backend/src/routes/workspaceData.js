@@ -241,6 +241,36 @@ router.get('/source-overview', async (req, res, next) => {
   }
 });
 
+router.put('/collections/:key/documents', async (req, res, next) => {
+  try {
+    const requestedIds = req.body?.documentIds;
+    if (!Array.isArray(requestedIds) || requestedIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      return fail(res, 400, 'Provide a list of document IDs for this collection.');
+    }
+    const documentIds = [...new Set(requestedIds.map((id) => id.trim()))];
+    await connectDatabase();
+    const workspaceId = req.user.workspaceId;
+    const Collection = modelFor(COLLECTIONS.documentCollections);
+    const collection = await Collection.findOne({ workspaceId, key: req.params.key });
+    if (!collection) return fail(res, 404, 'Collection not found.');
+
+    if (documentIds.length) {
+      const documents = await Document.find({ workspaceId, id: { $in: documentIds } }).select('id -_id').lean();
+      if (documents.length !== documentIds.length) return fail(res, 400, 'Every collection document must exist in this workspace.');
+    }
+
+    collection.payload = {
+      ...(collection.payload || {}),
+      documentIds,
+      count: documentIds.length,
+    };
+    await collection.save();
+    return res.json({ data: collection.payload });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/analytics/query-activity', async (req, res, next) => {
   try {
     await connectDatabase();

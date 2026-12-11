@@ -14,7 +14,7 @@ import { ease, fadeUp, listVariants } from '../../lib/motion'
 
 type Tab = 'all' | 'recent' | 'shared' | 'archived'
 type SortKey = 'name' | 'type' | 'source' | 'indexed' | 'status'
-type Upload = { id: string; name: string; size: string; progress: number; status: 'Uploading' | 'Indexed' | 'Failed'; error?: string }
+type Upload = { id: string; name: string; size: string; progress: number; status: 'Ready' | 'Uploading' | 'Indexed' | 'Failed'; error?: string }
 type ApiDocument = Omit<Doc, 'indexed' | 'size' | 'pages' | 'chunks' | 'author' | 'excerpt' | 'tags'> & {
   indexed?: string | null
   size?: string | null
@@ -33,7 +33,7 @@ type IngestionResponse = {
   }
 }
 
-type ApiCollection = { key?: string; name: string; count?: number | null }
+type ApiCollection = { key?: string; name: string; count?: number | null; documentIds?: string[] }
 type ApiSource = { id: string; name: string }
 
 function sourceLabel(id: string, sourcesById: Map<string, ApiSource>) {
@@ -102,6 +102,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
   const [reload, setReload] = useState(0)
   const [tab, setTab] = useState<Tab>('all')
   const [folder, setFolder] = useState<string | null>(null)
+  const [selectedCollectionKey, setSelectedCollectionKey] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [src, setSrc] = useState('all')
   const [type, setType] = useState('all')
@@ -112,6 +113,10 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
   const documentLinkHandled = useRef<string | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [uploads, setUploads] = useState<Upload[]>([])
+  const [stagedFiles, setStagedFiles] = useState<File[]>([])
+  const [uploadFolder, setUploadFolder] = useState('Engagements')
+  const [uploadCollectionKey, setUploadCollectionKey] = useState('Cross-border data matters')
+  const [uploading, setUploading] = useState(false)
   const [drag, setDrag] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -167,9 +172,13 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [docs, sources, sourcesById])
 
+  const selectedCollection = collections.find((collection) => (collection.key ?? collection.name) === selectedCollectionKey) ?? null
+  const selectedCollectionDocumentIds = useMemo(() => new Set(selectedCollection?.documentIds ?? []), [selectedCollection])
+
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return docs
+      .filter((document) => !selectedCollectionKey || selectedCollectionDocumentIds.has(document.id))
       .filter((d) => (!folder || d.folder === folder) && inTab(d, tab))
       .filter((d) => !needle || d.name.toLowerCase().includes(needle) || d.author.toLowerCase().includes(needle))
       .filter((d) => (src === 'all' || d.source === src) && (type === 'all' || d.type === type) && (status === 'all' || d.status === status))
@@ -183,11 +192,11 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
         const bv = value(b)
         return av < bv ? -sort.dir : av > bv ? sort.dir : 0
       })
-  }, [docs, tab, folder, q, src, type, status, sort, sourcesById])
+  }, [docs, tab, folder, selectedCollectionKey, selectedCollectionDocumentIds, q, src, type, status, sort, sourcesById])
 
   const counts = { all: docs.filter((d) => inTab(d, 'all')).length, recent: docs.filter((d) => inTab(d, 'recent')).length, shared: docs.filter((d) => inTab(d, 'shared')).length, archived: docs.filter((d) => inTab(d, 'archived')).length }
-  const filtered = !!(q || src !== 'all' || type !== 'all' || status !== 'all')
-  const clear = () => { setQ(''); setSrc('all'); setType('all'); setStatus('all') }
+  const filtered = !!(q || src !== 'all' || type !== 'all' || status !== 'all' || selectedCollectionKey)
+  const clear = () => { setQ(''); setSrc('all'); setType('all'); setStatus('all'); setSelectedCollectionKey(null) }
 
   const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: key === 'indexed' ? -1 : 1 }))
 
@@ -231,11 +240,27 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
     }
   }
 
-  const addFiles = async (files: FileList | null) => {
-    if (!files?.length) return
-    const list = Array.from(files).slice(0, 8)
-    const items = list.map((f, i) => ({ id: `upload-${Date.now()}-${i}`, name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB', progress: 8, status: 'Uploading' as const }))
-    setUploads((u) => [...items, ...u])
+  const addFiles = (files: FileList | null) => {
+    if (!files?.length || uploading) return
+    const list = Array.from(files).slice(0, Math.max(0, 8 - stagedFiles.length))
+    const items = list.map((f) => ({ id: `upload-${crypto.randomUUID()}`, name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB', progress: 0, status: 'Ready' as const }))
+    setStagedFiles((current) => [...current, ...list])
+    setUploads((current) => [...current, ...items])
+  }
+
+  const discardUploads = () => {
+    if (uploading) return
+    setStagedFiles([])
+    setUploads([])
+    setUploadOpen(false)
+  }
+
+  const uploadFiles = async () => {
+    if (!stagedFiles.length || uploading) return
+    setUploading(true)
+    const list = stagedFiles
+    const items = uploads
+    let hasFailures = false
     for (const [index, file] of list.entries()) {
       const item = items[index]
       const updateUpload = (patch: Partial<Upload>) => setUploads((current) => current.map((upload) => upload.id === item.id ? { ...upload, ...patch } : upload))
@@ -243,10 +268,12 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
         const fileType = extType(file.name)
         if (!fileType) throw new Error('Choose a TXT, PDF, DOCX, PPTX or XLSX file.')
         if (file.size > 100 * 1024 * 1024) throw new Error('Files must be 100 MB or smaller.')
-        updateUpload({ progress: 55 })
+        if (fileType === 'TXT' && file.size > 128 * 1024) throw new Error('Text files must be 128 KB or smaller.')
+        updateUpload({ progress: 55, status: 'Uploading' })
         const form = new FormData()
         form.append('file', file)
-        form.append('folder', folder ?? 'Engagements')
+        form.append('folder', uploadFolder)
+        form.append('collection', uploadCollectionKey)
         form.append('idempotencyKey', crypto.randomUUID())
         const result = await apiRequest<IngestionResponse>('/api/ingestion', {
           method: 'POST',
@@ -254,6 +281,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
         })
         const saved = normalizeDocument(result.data.document)
         const failed = saved.status === 'Failed'
+        if (failed) hasFailures = true
         setDocs((current) => [saved, ...current.filter((document) => document.id !== saved.id)])
         if (result.data.duplicate) toast(`“${file.name}” was already uploaded in this workspace.`)
         updateUpload({
@@ -262,15 +290,23 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
           error: failed ? result.data.ingestion?.error || saved.excerpt || 'The document could not be indexed.' : undefined,
         })
       } catch (error) {
-        updateUpload({ progress: 100, status: 'Failed', error: error instanceof Error ? error.message : 'The document could not be saved.' })
+        hasFailures = true
+        updateUpload({ progress: 0, status: 'Failed', error: error instanceof Error ? error.message : 'The document could not be saved.' })
       }
     }
+    setStagedFiles([])
     await loadData()
+    setUploading(false)
+    if (!hasFailures) {
+      setUploads([])
+      setUploadOpen(false)
+    }
   }
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
     setDrag(false)
+    if (uploading) return
     addFiles(e.dataTransfer.files)
   }
 
@@ -311,7 +347,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
               const on = folder === f
               const Icon = on ? FolderOpen : Folder
               return (
-                <button key={f} onClick={() => setFolder(on ? null : f)} className={cx('flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors lg:w-full', on ? 'bg-brand-50 text-brand-600' : 'text-ink-2 hover:bg-canvas')}>
+                <button key={f} onClick={() => { setSelectedCollectionKey(null); setFolder(on ? null : f) }} className={cx('flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors lg:w-full', on ? 'bg-brand-50 text-brand-600' : 'text-ink-2 hover:bg-canvas')}>
                   <Icon size={16} /> <span className="flex-1 whitespace-nowrap text-left">{f}</span>
                   <span className="text-xs text-ink-muted">{docs.filter((d) => d.folder === f && inTab(d, tab)).length}</span>
                 </button>
@@ -324,13 +360,15 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
               <p className="px-3 py-2 text-xs text-ink-muted">Collections unavailable.</p>
             ) : collections.length === 0 ? (
               <p className="px-3 py-2 text-xs text-ink-muted">No collections yet.</p>
-            ) : collections.map((collection) => (
-              <button key={collection.key ?? collection.name} type="button" onClick={() => toast(`Collections open in the full product; “${collection.name}”`)} className="flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-ink-2 text-left transition-colors hover:bg-canvas lg:w-full">
+            ) : collections.map((collection) => {
+              const collectionKey = collection.key ?? collection.name
+              const selected = selectedCollectionKey === collectionKey
+              return <button key={collectionKey} type="button" aria-pressed={selected} onClick={() => { setFolder(null); setSelectedCollectionKey((current) => current === collectionKey ? null : collectionKey) }} className={cx('flex min-h-[40px] flex-none items-center gap-2.5 rounded-xl px-3 text-sm text-left transition-colors lg:w-full', selected ? 'bg-brand-50 text-brand-600' : 'text-ink-2 hover:bg-canvas')}>
                 <span className="h-2.5 w-2.5 flex-none rounded-[4px] bg-brand-200" />
                 <span className="flex-1 whitespace-nowrap text-left">{collection.name}</span>
-                <span className="text-xs text-ink-muted">{Number.isFinite(collection.count) ? collection.count : '—'}</span>
+                <span className="text-xs text-ink-muted">{collection.documentIds?.length ?? '—'}</span>
               </button>
-            ))}
+            })}
           </div>
         </Card>
 
@@ -367,7 +405,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
           </div>
 
           <div className="mt-4 flex items-center justify-between text-[13px] text-ink-muted">
-            <span><strong className="font-semibold text-ink">{folder ?? { all: 'All Documents', recent: 'Recent', shared: 'Shared', archived: 'Archived' }[tab]}</strong> · {loading ? 'Loading documents…' : `${rows.length} document${rows.length === 1 ? '' : 's'}`}</span>
+            <span><strong className="font-semibold text-ink">{selectedCollection?.name ?? folder ?? { all: 'All Documents', recent: 'Recent', shared: 'Shared', archived: 'Archived' }[tab]}</strong> · {loading ? 'Loading documents…' : `${rows.length} document${rows.length === 1 ? '' : 's'}`}</span>
             {filtered && <button onClick={clear} className="font-medium text-brand-600 hover:underline">Clear filters</button>}
           </div>
 
@@ -377,7 +415,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
             ) : loading ? (
               view === 'list' ? <DocumentListSkeleton /> : <DocumentGridSkeleton />
             ) : rows.length === 0 ? (
-              <EmptyState icon={<Search size={22} />} title="No documents match" body="Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead." action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
+              <EmptyState icon={<Search size={22} />} title={selectedCollection && !selectedCollection.documentIds?.length ? 'No documents assigned' : 'No documents match'} body={selectedCollection && !selectedCollection.documentIds?.length ? 'This collection does not have document membership saved yet.' : 'Try another search term or clear the filters. You can also ask the AI Knowledge Search a question instead.'} action={<button className="btn-secondary" onClick={clear}>Clear filters</button>} />
             ) : view === 'list' ? (
               <div className="overflow-x-auto rounded-2xl border border-line-soft">
                 <table className="w-full min-w-[860px] border-collapse text-sm">
@@ -516,7 +554,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
       </AnimatePresence>
 
       {/* Upload */}
-      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload documents">
+      <Modal open={uploadOpen} onClose={discardUploads} title="Upload documents">
         <div
           onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
           onDragLeave={() => setDrag(false)}
@@ -526,8 +564,22 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
           <motion.span animate={{ y: drag ? -4 : 0, scale: drag ? 1.08 : 1 }} className="flex h-14 w-14 items-center justify-center rounded-2xl bg-surface text-brand shadow-card"><UploadCloud size={26} /></motion.span>
           <p className="text-[15px] font-semibold">Drag files here, or browse</p>
           <p className="text-[13px] text-ink-muted">Upload TXT files up to 128 KB, or PDF, DOCX, PPTX and XLSX files up to 100 MB. Original files are stored for retry; scanned image-only files are not indexed because OCR is not configured.</p>
-          <button className="btn-primary mt-1" onClick={() => fileRef.current?.click()}>Browse files</button>
+          <button type="button" className="btn-primary mt-1" disabled={uploading} onClick={() => fileRef.current?.click()}>Browse files</button>
           <input ref={fileRef} type="file" multiple accept=".txt,.pdf,.docx,.pptx,.xlsx" className="sr-only" onChange={(e) => { void addFiles(e.target.files); e.target.value = '' }} />
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">Folder
+            <select className="select" value={uploadFolder} disabled={uploading} onChange={(e) => setUploadFolder(e.target.value)}>
+              {folders.map((name) => <option key={name} value={name}>{name}</option>)}
+              {!folders.includes(uploadFolder) && <option value={uploadFolder}>{uploadFolder}</option>}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-2">Collection
+            <select className="select" value={uploadCollectionKey} disabled={uploading || !!collectionsError || collections.length === 0} onChange={(e) => setUploadCollectionKey(e.target.value)}>
+              {collections.map((collection) => <option key={collection.key ?? collection.name} value={collection.key ?? collection.name}>{collection.name}</option>)}
+              {!collections.some((collection) => (collection.key ?? collection.name) === uploadCollectionKey) && <option value={uploadCollectionKey}>{uploadCollectionKey}</option>}
+            </select>
+          </label>
         </div>
         <AnimatePresence initial={false}>
           {uploads.length > 0 && (
@@ -536,7 +588,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
                 <motion.li key={u.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="rounded-2xl border border-line p-3.5">
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span className="truncate font-medium">{u.name}</span>
-                    <span className="flex-none text-xs text-ink-muted">{u.status === 'Uploading' ? `${u.size} · Saving` : <Pill tone={u.status === 'Indexed' ? 'ok' : 'warn'} dot>{u.status}</Pill>}</span>
+                    <span className="flex-none text-xs text-ink-muted">{u.status === 'Uploading' ? `${u.size} · Saving` : u.status === 'Ready' ? `${u.size} · Ready` : <Pill tone={u.status === 'Indexed' ? 'ok' : 'warn'} dot>{u.status}</Pill>}</span>
                   </div>
                   <Progress value={u.progress} className="mt-2.5" tone={u.status === 'Failed' ? 'warn' : u.status === 'Indexed' ? 'ok' : 'brand'} />
                   {u.error && <p className="mt-2 text-xs text-warn">{u.error}</p>}
@@ -545,6 +597,10 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
             </motion.ul>
           )}
         </AnimatePresence>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className="btn-secondary" disabled={uploading} onClick={discardUploads}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={!stagedFiles.length || uploading || collections.length === 0} onClick={() => void uploadFiles()}><Upload size={16} /> {uploading ? 'Uploading…' : 'Upload'}</button>
+        </div>
         <p className="mt-4 text-xs text-ink-muted">Indexed text is stored privately with the document record for the upcoming document-grounded search integration.</p>
       </Modal>
     </div>
