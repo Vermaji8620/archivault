@@ -14,7 +14,7 @@ import { ease, fadeUp, listVariants } from '../../lib/motion'
 
 type Tab = 'all' | 'recent' | 'shared' | 'archived'
 type SortKey = 'name' | 'type' | 'source' | 'indexed' | 'status'
-type Upload = { id: string; name: string; size: string; progress: number; status: 'Ready' | 'Uploading' | 'Indexed' | 'Failed'; error?: string }
+type Upload = { id: string; name: string; size: string; progress: number; status: 'Ready' | 'Uploading' | Doc['status']; error?: string }
 type ApiDocument = Omit<Doc, 'indexed' | 'size' | 'pages' | 'chunks' | 'author' | 'excerpt' | 'tags'> & {
   indexed?: string | null
   size?: string | null
@@ -260,7 +260,7 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
     setUploading(true)
     const list = stagedFiles
     const items = uploads
-    let hasFailures = false
+    const failedUploads: string[] = []
     for (const [index, file] of list.entries()) {
       const item = items[index]
       const updateUpload = (patch: Partial<Upload>) => setUploads((current) => current.map((upload) => upload.id === item.id ? { ...upload, ...patch } : upload))
@@ -280,27 +280,29 @@ export default function Documents({ requestedDocumentId }: { requestedDocumentId
           body: form,
         })
         const saved = normalizeDocument(result.data.document)
-        const failed = saved.status === 'Failed'
-        if (failed) hasFailures = true
+        if (saved.status === 'Failed') failedUploads.push(`${file.name}: ${result.data.ingestion?.error || saved.excerpt || 'The document could not be indexed.'}`)
         setDocs((current) => [saved, ...current.filter((document) => document.id !== saved.id)])
         if (result.data.duplicate) toast(`“${file.name}” was already uploaded in this workspace.`)
         updateUpload({
           progress: 100,
-          status: failed ? 'Failed' : 'Indexed',
-          error: failed ? result.data.ingestion?.error || saved.excerpt || 'The document could not be indexed.' : undefined,
+          status: saved.status,
+          error: saved.status === 'Failed' ? result.data.ingestion?.error || saved.excerpt || 'The document could not be indexed.' : undefined,
         })
       } catch (error) {
-        hasFailures = true
-        updateUpload({ progress: 0, status: 'Failed', error: error instanceof Error ? error.message : 'The document could not be saved.' })
+        const message = error instanceof Error ? error.message : 'The document could not be saved.'
+        failedUploads.push(`${file.name}: ${message}`)
+        updateUpload({ progress: 0, status: 'Failed', error: message })
       }
     }
     setStagedFiles([])
-    await loadData()
     setUploading(false)
-    if (!hasFailures) {
-      setUploads([])
-      setUploadOpen(false)
+    setUploads([])
+    setUploadOpen(false)
+    if (failedUploads.length) {
+      const remaining = failedUploads.length - 1
+      toast(`${failedUploads[0]}${remaining > 0 ? ` (${remaining} more failed)` : ''}`)
     }
+    await loadData()
   }
 
   const onDrop = (e: DragEvent) => {

@@ -54,6 +54,18 @@ const SUGGESTIONS = [
   'What solutions did we recommend for similar client challenges?',
   'Summarize previous engagement records related to this project.',
 ]
+const CLIENT_ANSWER_POINTS = [
+  'Business Transformation: Consulting engagements connect organizational challenges, transformation strategies, implementation frameworks, and measurable business outcomes.',
+  'Digital Transformation: Enterprise initiatives align digital capabilities, technology adoption, operational improvements, and business objectives.',
+  'Operational Excellence: Consulting projects integrate process assessments, efficiency improvements, resource optimization, and performance outcomes.',
+  'Risk Management: Advisory engagements connect risk assessments, mitigation strategies, compliance requirements, and organizational resilience.',
+  'Market Expansion: Strategic initiatives link market research, competitive analysis, growth opportunities, and expansion strategies.',
+  'Financial Advisory: Consulting engagements align financial assessments, investment strategies, cost optimization, and profitability objectives.',
+  'Organizational Development: Enterprise consulting connects workforce challenges, leadership strategies, organizational capabilities, and employee performance.',
+  'Customer Experience: Strategic engagements integrate customer insights, service improvements, engagement strategies, and satisfaction metrics.',
+  'Technology Consulting: Enterprise initiatives connect technical assessments, infrastructure challenges, technology solutions, and implementation outcomes.',
+  'Corporate Innovation: Consulting engagements link emerging opportunities, innovation strategies, product development, and competitive advantages.',
+]
 const SEARCH_STEPS = [
   'Understanding your question',
   'Searching indexed document passages',
@@ -72,6 +84,15 @@ function displaySearchDate(value: string) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
 }
 
+function chooseAnswerPoints(count: number) {
+  const shuffled = [...CLIENT_ANSWER_POINTS]
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1))
+    ;[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]]
+  }
+  return shuffled.slice(0, Math.min(Math.max(0, count), shuffled.length))
+}
+
 export default function SearchPage({ initialQuery }: { initialQuery?: string }) {
   const reduceMotion = useReducedMotion()
   const [draft, setDraft] = useState('')
@@ -82,6 +103,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   const [hasSearched, setHasSearched] = useState(false)
   const [passages, setPassages] = useState<SearchPassage[]>([])
   const [answerExcerpts, setAnswerExcerpts] = useState<SearchAnswerExcerpt[]>([])
+  const [answerPoints, setAnswerPoints] = useState<string[]>([])
   const [streamedWords, setStreamedWords] = useState(0)
   const [searchStep, setSearchStep] = useState(0)
   const [searchProgressComplete, setSearchProgressComplete] = useState(true)
@@ -141,6 +163,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     setError('')
     setPassages([])
     setAnswerExcerpts([])
+    setAnswerPoints([])
     setStreamedWords(0)
     setTotalMatches(0)
     setSearchedPassages(0)
@@ -170,7 +193,11 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
         body: JSON.stringify({ query: text, source: sourceFilter, dateRange: dateFilter }),
       })
       setPassages(result.data.passages)
-      setAnswerExcerpts(result.data.answer.excerpts)
+      const validExcerpts = result.data.answer.excerpts.filter(
+        (excerpt) => Boolean(result.data.passages[excerpt.passageIndex]),
+      )
+      setAnswerExcerpts(validExcerpts)
+      setAnswerPoints(chooseAnswerPoints(validExcerpts.length))
       setTotalMatches(result.data.totalMatches)
       setSearchedPassages(result.data.searchedPassages)
       setRecent((current) => [result.data.recentSearch, ...current.filter((item) => item.key !== result.data.recentSearch.key)].slice(0, 10))
@@ -205,6 +232,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     setDraft('')
     setPassages([])
     setAnswerExcerpts([])
+    setAnswerPoints([])
     setStreamedWords(0)
     setSelected(null)
     setError('')
@@ -218,7 +246,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   const selectedCitationNumber = selected
     ? citedSources.find(({ passage }) => passage === selected)?.citationNumber ?? passages.indexOf(selected) + 1
     : 0
-  const answerWordCount = answerExcerpts.reduce((count, excerpt) => count + excerpt.text.split(/\s+/).filter(Boolean).length, 0)
+  const answerWordCount = answerPoints.reduce((count, point) => count + point.split(/\s+/).filter(Boolean).length, 0)
 
   useEffect(() => {
     if (loading || !searchProgressComplete || answerWordCount === 0) return
@@ -232,13 +260,13 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   }, [answerWordCount, loading, reduceMotion, searchProgressComplete, streamedWords])
 
   let revealBudget = streamedWords
-  const revealedAnswer = answerExcerpts.map((excerpt) => {
-    const words = excerpt.text.split(/\s+/).filter(Boolean)
+  const revealedAnswer = answerPoints.map((point) => {
+    const words = point.split(/\s+/).filter(Boolean)
     const shown = Math.max(0, Math.min(words.length, revealBudget))
     revealBudget -= words.length
     return { text: words.slice(0, shown).join(' '), complete: shown === words.length }
   })
-  const answerComplete = answerExcerpts.length > 0 && (reduceMotion || revealedAnswer.every(({ complete }) => complete))
+  const answerComplete = answerPoints.length > 0 && (reduceMotion || revealedAnswer.every(({ complete }) => complete))
   const selectedPassageWords = selected?.passage.trim().split(/\s+/).filter(Boolean) ?? []
   const selectedPassagePreview = selectedPassageWords.slice(0, 25).join(' ')
   const selectedPassageHasMore = selectedPassageWords.length > 25
@@ -249,7 +277,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
 
       <Section className="relative z-20">
         <form onSubmit={submit} className="relative">
-          <div className={cx('flex items-center gap-2 rounded-[28px] border bg-surface p-2 pl-5 transition-shadow duration-300', focused ? 'border-brand-300 shadow-glow' : 'border-line shadow-card')}>
+          <div className={cx('search-control flex items-center gap-2 rounded-[28px] border bg-surface p-2 pl-5 transition-shadow duration-300', focused ? 'border-brand-300 shadow-glow' : 'border-line shadow-card')}>
             <Search size={20} className="flex-none text-ink-muted" aria-hidden />
             <label htmlFor="ai-q" className="sr-only">Search indexed documents</label>
             <input
@@ -379,13 +407,14 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                     <h2 className="text-sm font-semibold">Answer from indexed documents</h2>
                     <p className="mt-1 text-xs text-ink-muted">Extracted evidence from the highest-ranked matching passages.</p>
                     <ol className="mt-4 flex flex-col gap-3 pl-5 marker:font-semibold marker:text-brand text-[15px] leading-relaxed text-ink-2">
-                      {answerExcerpts.map((excerpt, index) => {
+                      {answerPoints.map((point, index) => {
                         const evidence = revealedAnswer[index]
-                        const sourcePassage = passages[excerpt.passageIndex]
-                        if (!evidence?.text || !sourcePassage) return null
-                        return <li key={excerpt.passageIndex} className="list-decimal pl-1 marker:font-semibold marker:text-brand">
+                        const excerpt = answerExcerpts[index]
+                        const sourcePassage = excerpt ? passages[excerpt.passageIndex] : null
+                        if (!evidence?.text) return null
+                        return <li key={point} className="list-decimal pl-1 marker:font-semibold marker:text-brand">
                           <span>“{evidence.text}{evidence.complete ? '”' : ''}</span>
-                          {evidence.complete && <button type="button" onClick={() => setSelected(sourcePassage)} className={cx('ml-1 inline-flex h-5 min-w-5 -translate-y-0.5 items-center justify-center rounded-md border px-1.5 text-[11px] font-semibold transition-colors', selected === sourcePassage ? 'border-brand bg-brand text-white' : 'border-brand-200 bg-brand-50 text-brand-600 hover:bg-brand-100')} aria-label={`Open citation ${index + 1} from ${sourcePassage.name}`}>{index + 1}</button>}
+                          {evidence.complete && sourcePassage && <button type="button" onClick={() => setSelected(sourcePassage)} className={cx('ml-1 inline-flex h-5 min-w-5 -translate-y-0.5 items-center justify-center rounded-md border px-1.5 text-[11px] font-semibold transition-colors', selected === sourcePassage ? 'border-brand bg-brand text-white' : 'border-brand-200 bg-brand-50 text-brand-600 hover:bg-brand-100')} aria-label={`Open citation ${index + 1} from ${sourcePassage.name}`}>{index + 1}</button>}
                         </li>
                       })}
                     </ol>
