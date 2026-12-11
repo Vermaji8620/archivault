@@ -717,14 +717,12 @@ async function createIngestion(req, res, next) {
         statusHistory: [{ status: 'Queued', changedAt: now, error: null }],
       });
     } catch (error) { throw error; }
-    await processIngestion(document, ingestion, file.buffer);
-    if (ingestion.status === 'Failed') {
-      const ingestionError = new Error(ingestion.error || 'The file could not be indexed.');
-      ingestionError.statusCode = 422;
-      throw ingestionError;
-    }
     assignedCollectionKey = collectionRecord.key;
     await assignDocumentToFolderAndCollection(document, collectionRecord, folder);
+    await processIngestion(document, ingestion, file.buffer);
+    if (ingestion.status === 'Failed') {
+      return res.status(422).json({ error: ingestion.error || 'The file could not be indexed.' });
+    }
     return res.status(201).json({ data: { document: publicStructuredRecord(document.toObject()), ingestion: publicStructuredRecord(ingestion.toObject(), true), duplicate: false } });
   } catch (error) {
     if (assignedCollectionKey) {

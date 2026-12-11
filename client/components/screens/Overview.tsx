@@ -242,7 +242,7 @@ export default function Overview({ onAsk }: { onAsk: (q: string) => void }) {
       />
 
       <Section>
-        <form onSubmit={ask} className="flex items-center gap-2 rounded-full border border-brand-100 bg-surface p-2 pl-5 shadow-glow">
+        <form onSubmit={ask} className="search-control flex items-center gap-2 rounded-full border border-brand-100 bg-surface p-2 pl-5 shadow-glow">
           <Sparkles size={18} className="flex-none text-brand" aria-hidden />
           <label htmlFor="ov-ask" className="sr-only">Ask a question</label>
           <input id="ov-ask" value={q} onChange={(e) => setQ(e.target.value)} placeholder={ANSWERS[0].q} className="min-h-[44px] min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-ink-muted/80 sm:text-[15px]" />

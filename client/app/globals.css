@@ -115,6 +115,12 @@
   .input {
     @apply min-h-[44px] w-full rounded-full border border-line-strong bg-surface px-4 text-base text-ink placeholder:text-ink-muted/80 transition-shadow focus:border-brand-300 focus:outline-none focus:ring-4 focus:ring-brand/10 sm:text-sm;
   }
+  .search-control:focus-within {
+    @apply outline outline-2 outline-offset-2 outline-brand/60;
+  }
+  .search-control input:focus-visible {
+    @apply outline-none ring-0 ring-offset-0;
+  }
   .select {
     @apply input appearance-none bg-[length:16px] bg-[right_14px_center] bg-no-repeat pr-10;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235B6577' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
