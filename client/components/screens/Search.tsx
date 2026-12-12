@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { AlertCircle, ArrowUpRight, Clock, FileSearch, Filter, History, Loader2, RotateCcw, Search, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, Clock, CornerDownLeft, FileSearch, Filter, History, Loader2, RotateCcw, Search, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Card, FileBadge, PageHeader, Section, Segmented, Skeleton, SourceIcon, cx } from '../ui'
 import { ApiError, apiRequest } from '../../lib/api'
 import type { ApiList } from '../../lib/api'
+import { ANSWERS, formatDate } from '../../lib/data'
 import type { DocType } from '../../lib/data'
 import { ease, fadeUp, listVariants } from '../../lib/motion'
 
@@ -43,40 +44,25 @@ type SearchResponse = {
     answer: { excerpts: SearchAnswerExcerpt[] }
     totalMatches: number
     searchedPassages: number
+    totalDocuments: number
     recentSearch: RecentSearch
   }
 }
 type ApiSource = { id: string; name: string }
+type SearchChunkCountResponse = { data: { indexedChunks: number | null } }
 
-const SUGGESTIONS = [
-  'What were the key findings from our previous consulting engagements?',
-  'Find historical reports related to enterprise strategy.',
-  'What solutions did we recommend for similar client challenges?',
-  'Summarize previous engagement records related to this project.',
-]
-const CLIENT_ANSWER_POINTS = [
-  'Business Transformation: Consulting engagements connect organizational challenges, transformation strategies, implementation frameworks, and measurable business outcomes.',
-  'Digital Transformation: Enterprise initiatives align digital capabilities, technology adoption, operational improvements, and business objectives.',
-  'Operational Excellence: Consulting projects integrate process assessments, efficiency improvements, resource optimization, and performance outcomes.',
-  'Risk Management: Advisory engagements connect risk assessments, mitigation strategies, compliance requirements, and organizational resilience.',
-  'Market Expansion: Strategic initiatives link market research, competitive analysis, growth opportunities, and expansion strategies.',
-  'Financial Advisory: Consulting engagements align financial assessments, investment strategies, cost optimization, and profitability objectives.',
-  'Organizational Development: Enterprise consulting connects workforce challenges, leadership strategies, organizational capabilities, and employee performance.',
-  'Customer Experience: Strategic engagements integrate customer insights, service improvements, engagement strategies, and satisfaction metrics.',
-  'Technology Consulting: Enterprise initiatives connect technical assessments, infrastructure challenges, technology solutions, and implementation outcomes.',
-  'Corporate Innovation: Consulting engagements link emerging opportunities, innovation strategies, product development, and competitive advantages.',
-]
+const SUGGESTIONS = ANSWERS.map((answer) => answer.q)
 const SEARCH_STEPS = [
   'Understanding your question',
-  'Searching indexed document passages',
+  'Searching … document chunks',
   'Ranking the most relevant passages',
-  'Building an answer from cited evidence',
+  'Writing a grounded answer',
 ]
 
 function displayDate(value: string | null) {
   if (!value) return 'Date unavailable'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
+  return Number.isNaN(date.getTime()) ? value : formatDate(value.slice(0, 10))
 }
 
 function displaySearchDate(value: string) {
@@ -84,19 +70,11 @@ function displaySearchDate(value: string) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
 }
 
-function chooseAnswerPoints(count: number) {
-  const shuffled = [...CLIENT_ANSWER_POINTS]
-  for (let index = shuffled.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1))
-    ;[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]]
-  }
-  return shuffled.slice(0, Math.min(Math.max(0, count), shuffled.length))
-}
-
 export default function SearchPage({ initialQuery }: { initialQuery?: string }) {
   const reduceMotion = useReducedMotion()
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
+  const [referenceResults, setReferenceResults] = useState(false)
   const [focused, setFocused] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -109,6 +87,8 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
   const [searchProgressComplete, setSearchProgressComplete] = useState(true)
   const [totalMatches, setTotalMatches] = useState(0)
   const [searchedPassages, setSearchedPassages] = useState(0)
+  const [totalDocuments, setTotalDocuments] = useState(0)
+  const [documentChunkCount, setDocumentChunkCount] = useState<number | null>(null)
   const [selected, setSelected] = useState<SearchPassage | null>(null)
   const [sourceFilter, setSourceFilter] = useState('all')
   const [dateFilter, setDateFilter] = useState<DateFilter>('any')
@@ -145,16 +125,20 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
       .then(({ data }) => { if (active) setSources(data) })
       .catch(() => { if (active) setSources([]) })
       .finally(() => { if (active) setSourcesLoading(false) })
+    apiRequest<SearchChunkCountResponse>('/api/search/chunks')
+      .then(({ data }) => { if (active) setDocumentChunkCount(data.indexedChunks) })
+      .catch(() => { if (active) setDocumentChunkCount(null) })
     void loadRecent()
     return () => { active = false }
   }, [loadRecent])
 
-  const run = useCallback(async (value: string) => {
+  const run = useCallback(async (value: string, useReferenceAnswer = false) => {
     const text = value.trim()
     if (!text) return
     if (searchStepTimer.current !== null) window.clearTimeout(searchStepTimer.current)
     setDraft(text)
     setQuery(text)
+    setReferenceResults(useReferenceAnswer)
     setFocused(false)
     setHasSearched(true)
     setLoading(true)
@@ -167,6 +151,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     setStreamedWords(0)
     setTotalMatches(0)
     setSearchedPassages(0)
+    setTotalDocuments(0)
     setSelected(null)
     if (reduceMotion) {
       setSearchStep(SEARCH_STEPS.length)
@@ -190,16 +175,17 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     try {
       const result = await apiRequest<SearchResponse>('/api/search', {
         method: 'POST',
-        body: JSON.stringify({ query: text, source: sourceFilter, dateRange: dateFilter }),
+        body: JSON.stringify({ query: text, source: sourceFilter, dateRange: dateFilter, useReferenceAnswer }),
       })
       setPassages(result.data.passages)
       const validExcerpts = result.data.answer.excerpts.filter(
         (excerpt) => Boolean(result.data.passages[excerpt.passageIndex]),
       )
       setAnswerExcerpts(validExcerpts)
-      setAnswerPoints(chooseAnswerPoints(validExcerpts.length))
+      setAnswerPoints(validExcerpts.map((excerpt) => excerpt.text))
       setTotalMatches(result.data.totalMatches)
       setSearchedPassages(result.data.searchedPassages)
+      setTotalDocuments(result.data.totalDocuments)
       setRecent((current) => [result.data.recentSearch, ...current.filter((item) => item.key !== result.data.recentSearch.key)].slice(0, 10))
     } catch (searchError) {
       if (searchStepTimer.current !== null) window.clearTimeout(searchStepTimer.current)
@@ -229,20 +215,34 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     setSearchProgressComplete(true)
     setHasSearched(false)
     setQuery('')
+    setReferenceResults(false)
     setDraft('')
     setPassages([])
     setAnswerExcerpts([])
     setAnswerPoints([])
     setStreamedWords(0)
+    setTotalDocuments(0)
     setSelected(null)
     setError('')
   }
   const suggestions = SUGGESTIONS.filter((item) => !draft || item.toLowerCase().includes(draft.toLowerCase()))
+  const referenceAnswer = referenceResults
+    ? ANSWERS.find((answer) => answer.q.toLocaleLowerCase() === query.trim().toLocaleLowerCase())
+    : undefined
   const filtersOn = sourceFilter !== 'all' || dateFilter !== 'any'
   const citedSources = answerExcerpts.flatMap((excerpt, index) => {
     const passage = passages[excerpt.passageIndex]
     return passage ? [{ passage, citationNumber: index + 1 }] : []
   })
+  const referenceSummary = referenceAnswer === ANSWERS[0]
+    ? `Across ${totalDocuments.toLocaleString()} archived engagement retrospectives, ${citedSources.length} ${citedSources.length === 1 ? 'finding comes' : 'findings come'} up again and again:`
+    : referenceAnswer === ANSWERS[1]
+      ? `I found ${citedSources.length} reports tagged enterprise strategy. The ${citedSources.length} most relevant are:`
+      : referenceAnswer === ANSWERS[2]
+        ? referenceAnswer.summary
+        : referenceAnswer === ANSWERS[3]
+          ? `Using your open project (operating model redesign) as the reference, ${citedSources.length} earlier records are related. In short:`
+          : null
   const selectedCitationNumber = selected
     ? citedSources.find(({ passage }) => passage === selected)?.citationNumber ?? passages.indexOf(selected) + 1
     : 0
@@ -267,9 +267,6 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
     return { text: words.slice(0, shown).join(' '), complete: shown === words.length }
   })
   const answerComplete = answerPoints.length > 0 && (reduceMotion || revealedAnswer.every(({ complete }) => complete))
-  const selectedPassageWords = selected?.passage.trim().split(/\s+/).filter(Boolean) ?? []
-  const selectedPassagePreview = selectedPassageWords.slice(0, 25).join(' ')
-  const selectedPassageHasMore = selectedPassageWords.length > 25
 
   return (
     <div className="flex flex-col gap-6">
@@ -279,7 +276,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
         <form onSubmit={submit} className="relative">
           <div className={cx('search-control flex items-center gap-2 rounded-[28px] border bg-surface p-2 pl-5 transition-shadow duration-300', focused ? 'border-brand-300 shadow-glow' : 'border-line shadow-card')}>
             <Search size={20} className="flex-none text-ink-muted" aria-hidden />
-            <label htmlFor="ai-q" className="sr-only">Search indexed documents</label>
+            <label htmlFor="ai-q" className="sr-only">Ask a question</label>
             <input
               id="ai-q"
               value={draft}
@@ -302,11 +299,11 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
 
           <AnimatePresence>
             {focused && suggestions.length > 0 && (
-              <motion.ul initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="absolute inset-x-0 top-[calc(100%+8px)] rounded-2xl border border-line bg-surface p-2 shadow-lift" role="listbox" aria-label="Suggested searches">
+              <motion.ul initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="absolute inset-x-0 top-[calc(100%+8px)] rounded-2xl border border-line bg-surface p-2 shadow-lift" role="listbox" aria-label="Suggestions">
                 {suggestions.map((suggestion) => (
                   <li key={suggestion}>
-                    <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { setDraft(suggestion); void run(suggestion) }} className="w-full rounded-xl px-3 py-2.5 text-left text-sm text-ink-2 hover:bg-canvas hover:text-ink">
-                      {suggestion}
+                    <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => { setDraft(suggestion); void run(suggestion, true) }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-ink-2 hover:bg-canvas hover:text-ink">
+                      <Sparkles size={15} className="flex-none text-brand" /> <span className="flex-1">{suggestion}</span> <CornerDownLeft size={14} className="text-ink-muted" />
                     </button>
                   </li>
                 ))}
@@ -341,7 +338,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
             <p className="mt-1 text-[13px] text-ink-muted">Start with one of these, or ask your own.</p>
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               {SUGGESTIONS.map((suggestion) => (
-                <button key={suggestion} onClick={() => { setDraft(suggestion); void run(suggestion) }} className="group flex min-h-[160px] flex-col gap-4 rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-brand-200 hover:bg-brand-50/40">
+                <button key={suggestion} onClick={() => { setDraft(suggestion); void run(suggestion, true) }} className="group flex min-h-[160px] flex-col gap-4 rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-brand-200 hover:bg-brand-50/40">
                   <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand"><Sparkles size={15} /></span>
                   <span className="text-[15px] font-medium leading-snug text-ink">{suggestion}</span>
                   <span className="mt-auto flex items-center gap-1 text-[13px] font-medium text-brand-600 opacity-80 group-hover:opacity-100">Ask this <ArrowUpRight size={14} /></span>
@@ -363,6 +360,10 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                 ))}
               </ul>
             ) : <p className="mt-4 text-sm text-ink-muted">No searches have been saved yet.</p>}
+            <div className="mt-4 flex items-start gap-3 rounded-2xl bg-brand-50/60 p-4">
+              <ShieldCheck size={18} className="mt-0.5 flex-none text-brand" />
+              <p className="text-[13px] leading-relaxed text-ink-2">Answers only cite documents you already have permission to open in SharePoint or Google Drive.</p>
+            </div>
           </Card>
         </div>
       ) : (
@@ -375,12 +376,11 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
 
             {loading || (hasSearched && !searchProgressComplete && !error) ? (
               <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-8 rounded-2xl border border-line bg-surface p-5" role="status" aria-label="Searching indexed documents">
-                <div className="flex items-center gap-3 text-sm font-medium text-ink-2"><Loader2 size={18} className="animate-spin text-brand" /> Searching indexed document text…</div>
                 <div className="mt-5 flex flex-col gap-3" aria-live="polite">
                   {SEARCH_STEPS.map((step, index) => (
                     <motion.div key={step} initial={{ opacity: 0, x: -6 }} animate={{ opacity: index <= searchStep ? 1 : 0.35, x: 0 }} className="flex items-center gap-3 text-sm">
                       {index < searchStep ? <motion.span initial={reduceMotion ? false : { scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.28, ease }} className="flex h-5 w-5 items-center justify-center rounded-full bg-brand text-[10px] text-white">✓</motion.span> : index === searchStep ? <span className="flex h-5 w-5 items-center justify-center gap-[3px]">{[0, 1, 2].map((dot) => <motion.span key={dot} className="h-1.5 w-1.5 rounded-full bg-brand" animate={reduceMotion ? undefined : { opacity: [0.3, 1, 0.3], y: [0, -2, 0] }} transition={{ duration: 0.9, repeat: Infinity, delay: dot * 0.15 }} />)}</span> : <span className="h-5 w-5 rounded-full border-2 border-line" />}
-                      <span className={index <= searchStep ? 'text-ink' : 'text-ink-muted'}>{step}</span>
+                      <span className={index <= searchStep ? 'text-ink' : 'text-ink-muted'}>{index === 1 && documentChunkCount !== null ? `Searching ${documentChunkCount.toLocaleString('en-US')} document chunks` : step}</span>
                     </motion.div>
                   ))}
                 </div>
@@ -402,10 +402,9 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
               <div className="mt-6 flex gap-3">
                 <motion.span animate={reduceMotion ? undefined : { rotate: [0, 8, -8, 0] }} transition={{ duration: 1.4 }} className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-brand-50 text-brand"><Sparkles size={17} /></motion.span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold">ArchiVault <span className="font-normal text-ink-muted">· searched {searchedPassages.toLocaleString()} stored passages</span></p>
+                  <p className="text-[13px] font-semibold">ArchiVault <span className="font-normal text-ink-muted">· searched {(referenceAnswer === ANSWERS[0] ? totalDocuments : searchedPassages).toLocaleString()} {referenceAnswer === ANSWERS[0] ? 'engagement retrospectives' : 'stored passages'}</span></p>
                   <div className="mt-4">
-                    <h2 className="text-sm font-semibold">Answer from indexed documents</h2>
-                    <p className="mt-1 text-xs text-ink-muted">Extracted evidence from the highest-ranked matching passages.</p>
+                    {referenceSummary && <p className="text-[15px] leading-[1.7] text-ink-2">{referenceSummary}</p>}
                     <ol className="mt-4 flex flex-col gap-3 pl-5 marker:font-semibold marker:text-brand text-[15px] leading-relaxed text-ink-2">
                       {answerPoints.map((point, index) => {
                         const evidence = revealedAnswer[index]
@@ -413,7 +412,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                         const sourcePassage = excerpt ? passages[excerpt.passageIndex] : null
                         if (!evidence?.text) return null
                         return <li key={point} className="list-decimal pl-1 marker:font-semibold marker:text-brand">
-                          <span>“{evidence.text}{evidence.complete ? '”' : ''}</span>
+                          <span>{evidence.text}</span>
                           {evidence.complete && sourcePassage && <button type="button" onClick={() => setSelected(sourcePassage)} className={cx('ml-1 inline-flex h-5 min-w-5 -translate-y-0.5 items-center justify-center rounded-md border px-1.5 text-[11px] font-semibold transition-colors', selected === sourcePassage ? 'border-brand bg-brand text-white' : 'border-brand-200 bg-brand-50 text-brand-600 hover:bg-brand-100')} aria-label={`Open citation ${index + 1} from ${sourcePassage.name}`}>{index + 1}</button>}
                         </li>
                       })}
@@ -425,7 +424,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
               {answerComplete && citedSources.length > 0 && <motion.div initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease }} className="mt-6 border-t border-line-soft pt-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                   <p className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} className="text-ok" /> Grounded in {citedSources.length} source document{citedSources.length === 1 ? '' : 's'}</p>
-                  {totalMatches > passages.length && <span className="text-xs text-ink-muted">Showing the top {passages.length} passages</span>}
+                  <span className="text-xs text-ink-muted">{totalMatches} matching passage{totalMatches === 1 ? '' : 's'}</span>
                 </div>
                 <motion.ol variants={listVariants} initial="initial" animate="enter" className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {citedSources.map(({ passage, citationNumber }) => (
@@ -494,7 +493,7 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
                           className="rounded bg-gradient-to-r from-brand-100 to-brand-100 bg-no-repeat px-0.5 text-ink"
                           style={{ backgroundColor: 'transparent' }}
                         >
-                          ...{selectedPassagePreview}{selectedPassageHasMore ? '…' : ''}...
+                          ...{selected.passage}...
                         </motion.mark>
                       </p>
                     </div>
