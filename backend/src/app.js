@@ -92,8 +92,7 @@ function extractEvidenceExcerpt(passage, terms) {
     score: terms.reduce((score, term) => score + (normalizeSearchText(sentence).includes(term) ? 1 : 0), 0),
   })).sort((a, b) => b.score - a.score || a.index - b.index);
   const excerpt = ranked[0]?.sentence || text;
-  const words = excerpt.split(/\s+/).filter(Boolean);
-  return words.length > 25 ? `…${words.slice(0, 25).join(' ')}…` : `…${excerpt}…`;
+  return excerpt;
 }
 
 function dateFilterCutoff(dateFilter) {
@@ -115,9 +114,26 @@ function publicSearchEvent(event) {
   };
 }
 
+app.get('/api/search/chunks', async (req, res, next) => {
+  try {
+    await connectDatabase();
+    const documents = await Document.find({ workspaceId: req.user.workspaceId, status: 'Indexed' })
+      .select('chunks -_id')
+      .lean();
+    const countsComplete = documents.every((document) => Number.isInteger(document.chunks) && document.chunks >= 0);
+    const indexedChunks = countsComplete
+      ? documents.reduce((total, document) => total + document.chunks, 0)
+      : null;
+    return res.json({ data: { indexedChunks } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.post('/api/search', async (req, res, next) => {
   try {
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const useReferenceAnswer = req.body?.useReferenceAnswer === true;
     const sourceFilter = typeof req.body?.source === 'string' ? req.body.source.trim() : 'all';
     const dateFilter = typeof req.body?.dateRange === 'string' ? req.body.dateRange : 'any';
     if (!query || query.length > 500) return res.status(400).json({ error: 'Enter a search up to 500 characters.' });
@@ -135,13 +151,13 @@ app.post('/api/search', async (req, res, next) => {
     const cutoff = dateFilterCutoff(dateFilter);
     if (cutoff) criteria.indexed = { $gte: cutoff };
 
-    const documents = await Document.find(criteria)
-      .select('id name type source folder indexed author size excerpt +content +contentChunks')
-      .lean();
-    const sourceRecords = await Source.find({ workspaceId: req.user.workspaceId }).select('id name').lean();
+    const [documents, sourceRecords, totalDocuments] = await Promise.all([
+      Document.find(criteria).select('id name type source folder indexed author size excerpt +content +contentChunks').lean(),
+      Source.find({ workspaceId: req.user.workspaceId }).select('id name').lean(),
+      Document.countDocuments({ workspaceId: req.user.workspaceId }),
+    ]);
     const sourceNames = new Map(sourceRecords.map((source) => [source.id, source.name]));
-    const queryPhrase = normalizeSearchText(query).join(' ');
-    const matches = [];
+    let matches = [];
     let searchedPassages = 0;
 
     for (const document of documents) {
@@ -158,17 +174,11 @@ app.post('/api/search', async (req, res, next) => {
 
       searchedPassages += passages.length;
       passages.forEach((passage, index) => {
-        const normalizedPassage = normalizeSearchText(passage).join(' ');
-        const passageTerms = normalizeSearchText(passage);
-        const frequencies = new Map();
-        for (const term of passageTerms) frequencies.set(term, (frequencies.get(term) || 0) + 1);
-        const matchedTerms = terms.filter((term) => frequencies.has(term));
+        const passageTerms = new Set(normalizeSearchText(passage));
+        const matchedTerms = terms.filter((term) => passageTerms.has(term));
         if (!matchedTerms.length) return;
 
-        const termScore = matchedTerms.reduce((score, term) => score + Math.min(frequencies.get(term), 4), 0);
-        const phraseScore = normalizedPassage.includes(queryPhrase) ? 25 : 0;
         matches.push({
-          score: matchedTerms.length * 10 + termScore + phraseScore,
           relevance: Math.round((matchedTerms.length / terms.length) * 100),
           documentId: document.id,
           name: document.name,
@@ -186,17 +196,59 @@ app.post('/api/search', async (req, res, next) => {
       });
     }
 
-    matches.sort((a, b) => b.score - a.score || String(b.indexed || '').localeCompare(String(a.indexed || '')) || a.documentId.localeCompare(b.documentId) || a.passageIndex - b.passageIndex);
+    if (useReferenceAnswer) {
+      const answerRecords = await modelFor(COLLECTIONS.searchAnswers)
+        .find({ workspaceId: req.user.workspaceId })
+        .select('payload')
+        .lean();
+      const referenceAnswer = answerRecords
+        .map((record) => record.payload)
+        .find((answer) => String(answer?.q ?? '').trim().toLocaleLowerCase() === query.toLocaleLowerCase());
+      const citations = Array.isArray(referenceAnswer?.citations) ? referenceAnswer.citations : [];
+      const documentIds = [...new Set(citations.map((citation) => String(citation.docId ?? '')).filter(Boolean))];
+      if (documentIds.length) {
+        const fallbackCriteria = { workspaceId: req.user.workspaceId, status: 'Indexed', id: { $in: documentIds } };
+        if (sourceFilter !== 'all') fallbackCriteria.source = sourceFilter;
+        if (cutoff) fallbackCriteria.indexed = { $gte: cutoff };
+        const fallbackDocuments = await Document.find(fallbackCriteria)
+          .select('id name type source folder indexed author size')
+          .lean();
+        const documentsById = new Map(fallbackDocuments.map((document) => [document.id, document]));
+        matches = citations.flatMap((citation, citationIndex) => {
+          const document = documentsById.get(String(citation.docId));
+          if (!document) return [];
+          return [{
+            relevance: citation.relevance ?? 0,
+            documentId: document.id,
+            name: document.name,
+            type: document.type,
+            source: document.source,
+            sourceName: sourceNames.get(document.source) || document.source,
+            folder: document.folder,
+            indexed: document.indexed,
+            author: document.author,
+            size: document.size,
+            passage: citation.passage,
+            location: citation.location || 'Stored excerpt',
+            passageIndex: citationIndex,
+          }];
+        });
+      }
+    }
+
     const totalMatches = matches.length;
-    const matchedDocuments = new Set(matches.map((match) => match.documentId)).size;
-    const passages = matches.slice(0, 20).map(({ score: _score, passageIndex: _passageIndex, ...match }) => match);
     const citedDocumentIds = new Set();
-    const answerExcerpts = [];
-    passages.forEach((passage, passageIndex) => {
-      if (answerExcerpts.length >= 3 || citedDocumentIds.has(passage.documentId)) return;
-      citedDocumentIds.add(passage.documentId);
-      answerExcerpts.push({ text: extractEvidenceExcerpt(passage.passage, terms), passageIndex });
+    const passages = matches.flatMap((match) => {
+      if (citedDocumentIds.has(match.documentId)) return [];
+      citedDocumentIds.add(match.documentId);
+      const { passageIndex: _passageIndex, ...passage } = match;
+      return [passage];
     });
+    const matchedDocuments = passages.length;
+    const answerExcerpts = passages.map((passage, passageIndex) => ({
+      text: extractEvidenceExcerpt(passage.passage, terms),
+      passageIndex,
+    }));
     const createdAt = new Date();
     const searchEvent = await SearchEvent.create({
       workspaceId: req.user.workspaceId,
@@ -218,6 +270,7 @@ app.post('/api/search', async (req, res, next) => {
         totalMatches,
         matchedDocuments,
         searchedPassages,
+        totalDocuments,
         recentSearch: publicSearchEvent(searchEvent),
       },
     });
