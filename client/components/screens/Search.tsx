@@ -391,11 +391,26 @@ export default function SearchPage({ initialQuery }: { initialQuery?: string }) 
             ) : error ? (
               <div className="mt-6 flex gap-3 rounded-2xl border border-warn/30 bg-warn-50 p-4 text-sm text-warn" role="alert"><AlertCircle size={18} className="mt-0.5 flex-none" /><p>{error}</p></div>
             ) : totalMatches === 0 ? (
-              <div className="mt-8 flex flex-col items-center gap-3 py-10 text-center">
-                <FileSearch size={28} className="text-ink-muted" />
-                <p className="font-semibold">No matching passages found</p>
-                <p className="max-w-md text-sm text-ink-muted">No Indexed document text matched this search with the selected filters. Try different words or change the filters.</p>
-                <p className="text-xs text-ink-muted">{searchedPassages} stored passages searched</p>
+              <div className="mt-6 flex gap-3">
+                <span className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-brand-50 text-brand"><Sparkles size={17} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold">ArchiVault <span className="font-normal text-ink-muted">· searched demo mode</span></p>
+                  <div className="mt-4 space-y-3 text-[15px] leading-relaxed text-ink-2">
+                    <p>In the live product, ArchiVault searches connected SharePoint and Google Drive content for your question and cites every passage it uses.</p>
+                    <p className="text-ink-muted">This showcase includes representative engagement examples. Try a suggested question below to search the indexed documents and open any sources it finds.</p>
+                  </div>
+                  <div className="mt-5">
+                    <p className="text-xs font-semibold text-ink-muted">Try a suggested question</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {SUGGESTIONS.map((suggestion) => (
+                        <button key={suggestion} type="button" onClick={() => { setDraft(suggestion); void run(suggestion) }} className="rounded-xl border border-line bg-surface px-3 py-2 text-left text-[13px] text-ink-2 transition-colors hover:border-brand-200 hover:bg-brand-50/40 hover:text-ink">
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="mt-4 text-xs text-ink-muted">{searchedPassages.toLocaleString()} stored passages searched</p>
+                </div>
               </div>
             ) : (
               <>
